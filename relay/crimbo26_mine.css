@@ -1,0 +1,39 @@
+/* crimbo26.php: the row crimbo26_mine.js puts under the page's filter box.
+
+   SAME SHAPE AS crimbo26_dist.css's own row, and for the same reasons given
+   there -- the spacing lives on the row rather than on each control, and each
+   item is nowrap so a number box keeps its unit word and a button keeps its own
+   sentence, while the row is still free to wrap between items on a narrow
+   window.
+
+   The gap is tighter than that row's 1.25em because this one carries more: two
+   number boxes, two buttons, the element menu and Stop. At 1.25em apiece they
+   wrapped to three lines on a tablet in portrait.
+
+   A file of its own because the script is: the miner can be dropped without
+   leaving rules behind for something that is not on the page any more. It
+   borrows .c26status from the distance stylesheet for its two lines of words,
+   and carries the colour itself so it still reads right if that file goes --
+   the page has no dark mode to follow, and this is the same grey the page gives
+   the coordinates (#acc .xy). */
+
+#acc #ehlminebar {
+	margin: 0.3em 0 0.3em;
+}
+#acc #ehlminebar > * {
+	margin-right: 0.9em;
+	white-space: nowrap;
+}
+#acc #ehlminebar > *:last-child { margin-right: 0; }
+
+/* THE STATUS WORDS ARE THE ONE THING THAT WRAPS. They are a sentence -- what is
+   being worked on, or why it stopped -- and holding a sentence on one line on a
+   narrow window pushes the end of it off the side of the page. */
+#acc #ehlminelog { white-space: normal; }
+
+/* What came out, under the row. Its own line, and it may be long -- every gem
+   named with its count -- so it wraps like the prose it is. */
+#acc #ehlminegot {
+	margin: 0 0 0.6em;
+	color: #555;
+}

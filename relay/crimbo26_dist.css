@@ -1,0 +1,84 @@
+/* crimbo26.php: what crimbo26_dist.js puts on the Hell Labyrinth's list view.
+
+   THIS FILE INHERITS NOTHING AND RE-COLOURS NOTHING, on purpose. The labyrinth
+   has a look of its own -- white, blue, hard-coded in its own <style> on its own
+   canvas -- and it is not KoL's usual markup, so a stylesheet with an opinion
+   about KoL's usual markup would re-colour the whole page for the sake of four
+   words a row. crimbo26.ash links this file into <head> itself and it carries
+   only the handful of values it needs.
+
+   LIGHT ONLY: the page sets `background: #fff` on #acc and has no dark mode to
+   follow, so there is nothing for a colour here to follow either. */
+
+/* DISTANCE IS A PROPERTY OF THE ROOM, so it colours the letters -- the same
+   division this file keeps throughout: a colour says something about the thing,
+   a band behind it says something about your situation. Under 100 is left
+   alone, the way KoL leaves a `decent` item uncoloured -- the absence is what
+   it means. */
+#acc .c26q-good     { color: green; }
+#acc .c26q-awesome  { color: blue; }
+#acc .c26q-epic     { color: blueviolet; }
+
+/* Over 400, written in the spectrum rather than in a colour, because one more
+   colour would say what blueviolet already says. The gradient is clipped to
+   the glyphs; blueviolet is set first and stays as the answer anywhere the
+   clip is unsupported, so the worst case is a distance that looks EPIC rather
+   than one that is invisible. Six stops of a rainbow, which reads as "off the
+   top of the scale" without being another colour to learn. */
+#acc .c26q-super {
+	color: blueviolet;
+	background-image: linear-gradient(90deg,
+		#e40303, #ff8c00, #dca300, #008026, #24408e, #732982);
+	background-size: 100% 100%;
+}
+
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+	#acc .c26q-super {
+		-webkit-background-clip: text;
+		background-clip: text;
+		-webkit-text-fill-color: transparent;
+	}
+}
+
+/* A PERFECT MATCH -- all three words, three different letters, every one of
+   them in the name -- colours the zone itself rather than its distance,
+   because it is a fact about the name and the distance is not involved.
+
+   Orange, because the quality colours above are grey, green, blue and
+   blueviolet: an orange name is one that can be picked out of a page without
+   being told what it means. Here it has to win over the link colour it sits
+   inside, which the id in the selector sees to. */
+#acc .c26name3 { color: #b34d00; }
+
+/* NEW IS A BAND, not a colour, for the reason above: that a room turned up
+   while you were looking is a fact about your visit and not about the room.
+   A pale yellow, the usual "something wants your attention" shade. */
+#acc li.c26new { background-color: #FFFFCC; }
+
+/* The element on a row of the Any Element list, where the heading cannot say
+   it. Grey like the coordinates, since it is the same kind of aside: the
+   zone's name beside it is the blue link and the thing being read. */
+#acc .c26el { color: #555; }
+
+/* OUR OWN ROW OF CONTROLS, under the page's filter box and Clear button. The
+   spacing lives here rather than on each control, so the order they are added
+   in is the only thing that decides how the row reads.
+
+   nowrap on each item keeps a checkbox with its words and the number box with
+   "rows in each sheet"; the row itself is still free to wrap between items on
+   a narrow window, which is the wrapping that does no harm. */
+#acc #ehlbar {
+	margin: 0.3em 0 0.6em;
+}
+#acc #ehlbar > * {
+	margin-right: 1.25em;
+	white-space: nowrap;
+}
+#acc #ehlbar > *:last-child { margin-right: 0; }
+
+/* The status line. Grey like the coordinates it sits near (#acc .xy), since it
+   is the same kind of aside -- and the same class carries the "nothing to show
+   yet" line inside a sheet, which wants the colour and nothing else. */
+#acc .c26status { color: #555; }
+#acc .c26status b { color: #000; }
+#acc .c26refresh { margin-left: 0.6em; }

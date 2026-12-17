@@ -1,0 +1,5 @@
+.DS_Store
+
+# The words .github/check.py must not find in the tree. Deliberately not
+# committed: a list of what not to publish, published here, would be the leak.
+.github/private-names.txt

@@ -1,0 +1,731 @@
+// crimbo26.php: work down the labyrinth's Gem Veins and Gem Piles from the
+// list view, instead of clicking a row for each.
+//
+// Both are points of interest like any other on this page: the list view
+// writes a row linking to `crimbo26.php?action=poi&pos=x,y&page=1`, that page
+// opens a choice adventure, and its button takes the gems. With several
+// thousand of each dug and a day's turns to spend, the work is the clicking --
+// four actions and two page loads for every one adventure, several hundred
+// times over on a day with the turns to spend.
+//
+// So: a number, a button, and a loop that does the same two requests the
+// clicking does.
+//
+// BOTH COST AN ADVENTURE. There are two controls because they are two
+// different things to spend a day's turns on and because only the piles have an
+// element to choose, not because one of them is free.
+//
+// Do not try to tell them apart from KoLmafia's session log. It has no crimbo26
+// support at all -- no zone, no choice table, nothing -- so it registers
+// neither of these as an adventure and writes the "[turn] Zone" line for
+// neither. Reading that absence as "a pile is free" is exactly the mistake this
+// comment exists to stop someone making twice; the vein, which certainly costs
+// a turn, has no such line either.
+//
+// A FILE OF ITS OWN, NOT PART OF crimbo26_dist.js. That file is a decorator
+// and says so -- "Nothing here ever touches a link" -- and it is worth its
+// being true. This one spends adventures, which is the one thing on this page
+// that cannot be taken back, so it is kept where it can be read, reviewed and
+// removed on its own.
+//
+// WHERE THE POINTS COME FROM: the page's own accData, through the one accessor
+// it exposes.
+//
+//     window.c26acc = function () {
+//         return accData && { on: accOn, fight: ..., poi: ..., dig: ... }; };
+//
+// `poi` is keyed by the point's title with its article stripped -- "Gem Vein",
+// "Pile of Cold Gems" -- and each entry is {t, xy, h, i, n}: the row's text,
+// its coordinates, the link the row points at, the room's index and the name
+// it sorts under. accBuild() has already dropped everything spent, hidden or
+// locked, so the list is the live one and needs no filtering here.
+//
+// Reading accData rather than the rendered rows matters: a closed heading
+// draws no rows at all (accRenderSection writes an empty <ul> for one), and
+// Gem Vein is one of the biggest groups on the page, so scraping the DOM would
+// mean opening it first and would see nothing until that had happened.
+//
+// THE LOOP NEVER ASSUMES A POINT IS STILL THERE. The labyrinth is shared, the
+// page polls every 25 seconds, and a point listed a moment ago may have been
+// taken by somebody else since. So nothing is spent on the strength of the
+// list: the point is fetched, its own page is read for a button whose words
+// say it does the job, and only then is anything submitted. A point that has
+// gone quiet is skipped and costs nothing.
+//
+// THAT IS ALSO HOW A PILE YOU CANNOT TAKE IS SKIPPED. A pile of hot gems reads
+// "You find a pile of Hell rubies, just sitting out exposed to the elements.
+// You're going to need some hot protection to pick them up," and the game is
+// the thing that decides whether you have enough -- there is no number on the
+// page to compare against, and the player's resistances are not something a
+// static asset can ask KoLmafia for anyway. So the test is the same test as
+// for everything else here: ask for the pile, and if KoL does not offer the
+// button, leave it alone. Nothing is spent either way: the adventure goes on
+// the button, not on the asking, so a pile passed over costs only the request.
+// Picking one up has never cost HP in a logged run, so there is no damage to
+// guard against -- the protection gates the gems rather than softening a blow.
+//
+// AND IT STOPS AT THE FIRST THING IT DOES NOT UNDERSTAND, which on this page
+// is not caution for its own sake. Visiting a point of interest puts you IN a
+// choice adventure, and a choice left unanswered blocks the rest of the game
+// until it is answered. So a point that opens some other choice stops the run
+// then and there and says which choice it was, rather than carrying on and
+// leaving the player several unanswered choices deep.
+
+(function () {
+'use strict';
+
+var BAR_ID = 'ehlminebar';
+var GOT_ID = 'ehlminegot';
+var LOG_ID = 'ehlminelog';
+var STOP_ID = 'ehlminestop';
+var ELEM_ID = 'ehlmineelem';
+var ELEM_KEY = 'c26mineelem';
+
+// Between one point and the next. The two requests a point takes are the two a
+// click takes, so the only thing that makes a loop different from a player is
+// how fast it can ask -- and nothing here needs to be faster than somebody
+// working down the list by hand.
+var PAUSE_MS = 900;
+
+// Points in a row that turned out to be gone, or that would not offer their
+// button. A handful is ordinary -- other people are working the same labyrinth,
+// and a pile you have no protection for is meant to be passed over -- but a long
+// run of them on a VEIN means the list is no longer describing the game. Piles
+// get a longer rope for the resistance reason: with one element's protection
+// missing, every pile of that element is a legitimate skip, so a run with that
+// element chosen is nothing but skips and the number is really "how long before
+// you are told". A hundred is about ninety seconds of that, and any success at
+// all puts the count back to nought. A skip spends no adventure whichever kind
+// it is -- the turn goes on the button, not on the asking -- so the only thing a
+// long rope costs is time.
+var MAX_GONE = { vein: 12, pile: 100 };
+
+// What the button says a step costs: "Mine the Vein (1 Adventure)". Read so the
+// count of turns is the count of turns and not the count of points -- one that
+// ever costs two should spend two of the number asked for. A button that states
+// no cost, as the pile's "Pick them Up" does, is taken as the one adventure it
+// actually costs.
+var COST = /\((\d+)\s*Adventure/i;
+
+// "You acquire Hell ruby (80)" and "You acquire an item: Hell hematite", which
+// is the singular form of the same line.
+//
+// THE SINGULAR FORM HAS NOTHING TO STOP AT -- no count, no bracket -- so it
+// takes the rest of the line and has the name cut out of it afterwards. Read
+// off a textContent, two of these lines can end up on one line with only
+// whitespace between them, and a pattern that simply allowed spaces in a name
+// swallowed the next sentence whole: "Hell ruby  You acquire Hell sapphire".
+var ACQUIRE_N = /You acquire\s+([A-Za-z][A-Za-z' -]*?)\s*\((\d[\d,]*)\)/g;
+var ACQUIRE_1 = /You acquire an item:[^\S\n]*([A-Za-z][^\n]*)/g;
+var NEXT_LINE = /\s{2,}|You acquire/;
+
+// The element out of a pile group's own key: "Pile of Cold Gems" -> "Cold".
+// Taken from the key rather than from a list of elements, so a sixth kind
+// arriving one Crimbo needs nothing changed here; the menu below is built from
+// whatever the page is actually showing.
+var PILE_ELEM = /^Pile of (\S+) Gems/;
+
+// THE TWO JOBS, and everything that differs between them. Each is a small
+// record rather than a branch in the loop, because every difference between
+// mining a vein and taking a pile is a value and not a different shape: which
+// groups hold them, which button does the job, what a step costs, what order
+// to go in, and what one of them is called.
+//
+// `group` and `button` are both matched loosely, and deliberately. The group
+// key is the point's own title and the titles are the game's to change; the
+// button's words are what actually decide that something is spent, and being
+// loose there costs nothing because a group matched by mistake still has to
+// produce a button that says it does the job.
+var JOBS = {
+	vein: {
+		name: 'vein',
+		unit: 'turn',
+		group: /vein/i,
+		button: /\bmine\b.*\bvein\b/i,
+		// A turn apiece, said by the button; see COST.
+		units: function (label) { var m = COST.exec(label); return m ? +m[1] : 1; },
+		// The list's own order, which is by zone name. A point of interest is
+		// reached by its coordinates and not walked to, so for a vein no order
+		// is cheaper than any other and the list's own is the least surprising.
+		farthest: false,
+		elements: false,
+		max: 250,
+		start: 20
+	},
+	pile: {
+		name: 'pile',
+		unit: 'turn',
+		group: /^Pile of .* Gems\b/,
+		button: /\bpick\b.*\bup\b/i,
+		// An adventure apiece, like the vein. The pile's button does not say so
+		// -- it reads "Pick them Up" where the vein's reads "Mine the Vein (1
+		// Adventure)" -- so the stated cost is read where there is one and one
+		// adventure assumed where there is not. See COST.
+		units: function (label) { var m = COST.exec(label); return m ? +m[1] : 1; },
+		// FARTHEST FIRST, which is about contention rather than cost.
+		// The labyrinth is shared and dug outward from one entrance,
+		// so the piles near 0,0 are the ones everybody else is standing next to;
+		// the far ones are likelier to still be there when the request lands.
+		// Distance is the straight line from the entrance, the same number
+		// crimbo26_dist.js puts on each row -- it is not the walk, and nothing
+		// on this page can tell you the walk.
+		farthest: true,
+		elements: true,
+		max: 250,
+		start: 20
+	}
+};
+
+var running = null;    // the job in hand, or null
+var timer = 0;
+var want = 0;          // units asked for
+var spent = 0;         // units used
+var took = 0;          // points actually taken
+var gone = 0;          // points in a row that gave nothing
+var queues = {};       // job -> points still to try
+var tried = {};        // job -> room index -> 1, so a refill never repeats one
+var got = {};          // item name -> how many, over the whole run
+var where = '';        // what the last request was about, for the status line
+
+var turns = {};
+var elem = '';
+try {
+	elem = localStorage.getItem(ELEM_KEY) || '';
+} catch (e) {}
+Object.keys(JOBS).forEach(function (k) {
+	tried[k] = {};
+	queues[k] = [];
+	turns[k] = JOBS[k].start;
+	try { turns[k] = clamp(k, +localStorage.getItem(numKey(k))); } catch (e) {}
+});
+
+function numKey(k) { return 'c26mine' + k + 'n'; }
+function boxId(k) { return 'ehlmine' + k + 'n'; }
+function goId(k) { return 'ehlmine' + k + 'go'; }
+
+// A typed number is pulled to the nearest end rather than thrown away -- the
+// same rule, and the same reason, as the row count in crimbo26_dist.js.
+function clamp(k, n) {
+	var j = JOBS[k];
+	return n >= 1 ? Math.min(j.max, Math.floor(n)) : j.start;
+}
+
+function plural(n, word) { return n === 1 ? word : word + 's'; }
+
+// ------------------------------------------------------------- the requests
+
+function get(url) {
+	return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+		if (!r.ok) throw new Error(url.split('?')[0] + ' answered ' + r.status);
+		return r.text();
+	});
+}
+
+function parse(html) { return new DOMParser().parseFromString(html, 'text/html'); }
+
+// IS THIS A CHOICE AT ALL? A point somebody else has already taken answers with
+// an ordinary page and no choice on it, which is the common, harmless case --
+// the point is skipped. A choice that is NOT this job's is the dangerous one,
+// because the player is now sitting in it; see the header.
+function choiceNumber(doc) {
+	var h = doc.querySelector('input[name="whichchoice"]');
+	if (h && h.value) return h.value;
+	var a = doc.querySelector('a[href*="whichchoice="]');
+	var m = a && /whichchoice=(\d+)/.exec(a.getAttribute('href') || '');
+	return m ? m[1] : '';
+}
+
+// The form or link that does the job, read off the page rather than assumed.
+// Returns everything needed to submit it, including the page's own password
+// hash -- which is where that is taken from on purpose: the choice form
+// carries one, so nothing here has to reach for a global the page may stop
+// exporting.
+function action(doc, job) {
+	var forms = doc.querySelectorAll('form'), i, f, which, opt, btn, label;
+	for (i = 0; i < forms.length; i++) {
+		f = forms[i];
+		which = f.querySelector('input[name="whichchoice"]');
+		opt = f.querySelector('input[name="option"]');
+		btn = f.querySelector('input[type="submit"], button');
+		if (!which || !opt || !btn) continue;
+		label = (btn.value || btn.textContent || '').trim();
+		if (!job.button.test(label)) continue;
+		var pw = f.querySelector('input[name="pwd"]');
+		return { choice: which.value, option: opt.value, label: label,
+			pwd: pw ? pw.value : '' };
+	}
+
+	// Some choices are links rather than forms. Same three values, out of the
+	// query string instead of out of inputs.
+	var links = doc.querySelectorAll('a[href*="whichchoice="]');
+	for (i = 0; i < links.length; i++) {
+		label = (links[i].textContent || '').trim();
+		if (!job.button.test(label)) continue;
+		var href = links[i].getAttribute('href') || '';
+		var c = /whichchoice=(\d+)/.exec(href), o = /[?&]option=(\d+)/.exec(href);
+		var p = /[?&]pwd=([0-9a-f]*)/.exec(href);
+		if (c && o) return { choice: c[1], option: o[1], label: label, pwd: p ? p[1] : '' };
+	}
+	return null;
+}
+
+function submit(act) {
+	var pwd = act.pwd || window.PWD || '';
+	if (!pwd) {
+		return Promise.reject(new Error('the choice form carried no password '
+			+ 'hash and the page exposes none, so nothing was submitted'));
+	}
+	var body = new URLSearchParams();
+	body.set('whichchoice', act.choice);
+	body.set('option', act.option);
+	body.set('pwd', pwd);
+	return fetch('choice.php', {
+		credentials: 'same-origin',
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+		body: body.toString()
+	}).then(function (r) {
+		if (!r.ok) throw new Error('choice.php answered ' + r.status);
+		return r.text();
+	});
+}
+
+// DID THE STEP DO ANYTHING? Two words, and deliberately not the itemised read
+// below. Whether the run goes on is far too important to hang on a regular
+// expression over an item name -- a gem named some way those patterns do not
+// cover would otherwise stop a working run dead and report that it gave
+// nothing, which would be a lie about the game and a bug in this file.
+function acquired(text) { return /You acquire/i.test(text); }
+
+// Everything the reply says was acquired, counted into the run's running total.
+// Read off the text rather than the markup: KoLmafia rewrites item names on the
+// way through -- its own tooltips, and any relay override that renames items --
+// so the tags around a name are not ours to rely on, while the words between
+// them are. A name these miss
+// costs the totals line a number and costs the run nothing.
+function collect(text) {
+	var m;
+	ACQUIRE_N.lastIndex = 0;
+	while ((m = ACQUIRE_N.exec(text))) {
+		got[m[1]] = (got[m[1]] || 0) + +m[2].replace(/,/g, '');
+	}
+	ACQUIRE_1.lastIndex = 0;
+	while ((m = ACQUIRE_1.exec(text))) {
+		var name = m[1].split(NEXT_LINE)[0].trim();
+		if (name) got[name] = (got[name] || 0) + 1;
+	}
+}
+
+// ---------------------------------------------------------------- the queue
+
+// The straight-line distance from the entrance, off the row's own coordinates.
+// A row whose coordinates cannot be read sorts as -1, so it goes to the BACK of
+// a farthest-first list rather than to the front.
+function far(e) {
+	var m = /(-?\d+)\s*,\s*(-?\d+)/.exec(e.xy || '');
+	return m ? Math.sqrt(+m[1] * +m[1] + +m[2] * +m[2]) : -1;
+}
+
+// Which pile elements the page is currently showing, for the menu. Built from
+// the live groups rather than from a list written here, for the reason given at
+// PILE_ELEM.
+function pileElements() {
+	var acc = typeof window.c26acc === 'function' ? window.c26acc() : null;
+	if (!acc || !acc.poi) return [];
+	var out = [];
+	Object.keys(acc.poi).forEach(function (k) {
+		var m = PILE_ELEM.exec(k);
+		if (m && out.indexOf(m[1]) < 0) out.push(m[1]);
+	});
+	return out.sort();
+}
+
+// Every point of this job's kind the page knows about right now. null, rather
+// than an empty list, when the page has not built its list yet -- a labyrinth
+// still loading and a labyrinth with nothing left are different answers and get
+// different words.
+function points(job) {
+	var acc = typeof window.c26acc === 'function' ? window.c26acc() : null;
+	if (!acc || !acc.poi) return null;
+	var out = [];
+	Object.keys(acc.poi).forEach(function (k) {
+		if (!job.group.test(k)) return;
+		// ONE ELEMENT ONLY, when one is chosen. Matched on the group key, which
+		// is the pile's own title, rather than on the rows -- a row names the
+		// zone the pile sits in, and a zone called The Icy Cryogenics Vault is
+		// not a cold pile.
+		if (job.elements && elem) {
+			var m = PILE_ELEM.exec(k);
+			if (!m || m[1] !== elem) return;
+		}
+		(acc.poi[k] || []).forEach(function (e) { if (e && e.h) out.push(e); });
+	});
+	return out;
+}
+
+// Points this run has not already had a go at. The queue is refilled rather
+// than rebuilt, so the ones already tried are not offered a second time inside
+// one run.
+//
+// SORTED ON EVERY REFILL, not once at the start. A refill happens when the
+// queue has run dry and the page has since dug more rooms, and those new points
+// belong in distance order with the rest rather than tacked on the end.
+function refill(job) {
+	var all = points(job);
+	if (!all) return null;
+	var seen = tried[job.name], q = queues[job.name], added = 0;
+	all.forEach(function (e) {
+		if (seen[e.i]) return;
+		seen[e.i] = 1;
+		q.push(e);
+		added++;
+	});
+	if (job.farthest) q.sort(function (a, b) { return far(b) - far(a); });
+	return added;
+}
+
+// --------------------------------------------------------------- the status
+
+function drawStatus() {
+	var log = document.getElementById(LOG_ID);
+	if (log) {
+		var unit = running ? running.unit : '';
+		if (running) {
+			log.innerHTML = 'Working: <b>' + spent + '</b> of ' + want + ' '
+				+ plural(want, unit) + (where ? ' · ' + esc(where) : '');
+		} else if (want) {
+			log.innerHTML = 'Stopped after <b>' + spent + '</b> of ' + want
+				+ ' · ' + esc(where);
+		} else {
+			// A run that never began still has a reason, and it is the only
+			// thing there is to say.
+			log.innerHTML = where ? esc(where) : '';
+		}
+	}
+
+	var gotEl = document.getElementById(GOT_ID);
+	if (gotEl) {
+		var names = Object.keys(got).sort(function (a, b) { return got[b] - got[a]; });
+		gotEl.textContent = names.length
+			? took + ' taken: '
+				+ names.map(function (n) { return n + ' ' + got[n].toLocaleString(); }).join(', ')
+			: '';
+	}
+
+	Object.keys(JOBS).forEach(function (k) {
+		var go = document.getElementById(goId(k));
+		if (!go) return;
+		go.textContent = running && running.name === k ? 'Working…' : goLabel(k);
+		// BOTH buttons go dead while either runs. One loop at a time: they
+		// share the queue, the counters and the totals line, and two at once
+		// would interleave into nonsense.
+		go.disabled = !!running;
+	});
+	var stop = document.getElementById(STOP_ID);
+	if (stop) stop.style.display = running ? '' : 'none';
+}
+
+function esc(t) {
+	return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// The button says the whole of what pressing it will do, which is why there is
+// no dialog in front of it: a button reading "Mine 20 turns of veins" beside the
+// box the 20 was typed into has already asked the question a confirm box would
+// ask. The pile button names the element for the same reason -- what it is
+// about to do is not the same thing with Cold chosen as with nothing chosen.
+function goLabel(k) {
+	var n = turns[k], t = n + ' ' + plural(n, 'turn');
+	if (k === 'vein') return 'Mine ' + t + ' of veins';
+	return 'Take ' + t + ' of ' + (elem ? elem + ' ' : '') + 'piles';
+}
+
+// ---------------------------------------------------------------- the loop
+
+function stop(why) {
+	running = null;
+	if (timer) { clearTimeout(timer); timer = 0; }
+	where = why;
+	drawStatus();
+}
+
+// A SECOND RUN PICKS UP WHERE THE FIRST LEFT OFF, which is why `queues` and
+// `tried` are not cleared here. ONE QUEUE PER JOB, so that starting the other
+// one does not throw away points this one has already marked as tried -- they
+// would then never be offered again, which a single shared queue did.
+//
+// A point already taken is spent, a point found gone is gone, and neither is
+// worth a request a second time -- while a point
+// dug since the last run is not in `tried` and so is picked up by the refill
+// below. Only the run's own counters start again.
+function start(k) {
+	if (running) return;
+	var job = JOBS[k];
+	var all = refill(job);
+	if (all === null) {
+		where = 'the labyrinth has not finished loading';
+		want = spent = took = 0;
+		drawStatus();
+		return;
+	}
+	running = job;
+	want = turns[k];
+	spent = 0;
+	took = 0;
+	gone = 0;
+	got = {};
+	where = '';
+	drawStatus();
+	step();
+}
+
+function step() {
+	var job = running;
+	if (!job) return;
+
+	if (spent >= want) {
+		return stop('did the ' + want + ' ' + plural(want, job.unit) + ' asked for');
+	}
+	if (gone >= MAX_GONE[job.name]) {
+		return stop(MAX_GONE[job.name] + ' ' + plural(2, job.name) + ' in a row gave '
+			+ 'nothing' + (job.elements
+				? ' — either they have all been taken or you have no protection for them'
+				: ', so the list is out of date — press Refresh and try again'));
+	}
+
+	if (!queues[job.name].length) {
+		var added = refill(job);
+		if (added === null) return stop('the page stopped answering for the room list');
+		if (!added) {
+			return stop('no ' + (job.elements && elem ? elem + ' ' : '')
+				+ plural(2, job.name) + ' left');
+		}
+	}
+
+	var e = queues[job.name].shift();
+	where = e.t + ' at ' + e.xy;
+	drawStatus();
+
+	get(e.h).then(function (html) {
+		// Stop pressed while this was out. Nothing has been spent yet, so the
+		// point goes back on the queue rather than staying marked as tried --
+		// `tried` is what a later run reads to know what not to ask about
+		// again, and this one was never asked.
+		if (!running) { queues[job.name].unshift(e); return; }
+		var doc = parse(html);
+		var act = action(doc, job);
+		if (!act) {
+			var c = choiceNumber(doc);
+			// A CHOICE WITH NO BUTTON OF OURS IN IT is two different things, and
+			// only the job can tell them apart. For a pile it is the ordinary
+			// answer to "you have no hot protection" and costs nothing, so it is
+			// passed over like any other skip. For a vein there is no such
+			// state, so it means the player is standing in a choice this file
+			// does not know, and the rest of the game waits on it.
+			if (c && !job.elements) {
+				return stop('the point of interest at ' + e.xy + ' opened choice '
+					+ c + ' instead of a ' + job.name + ' — answer it in the '
+					+ 'game before running this again');
+			}
+			gone++;
+			drawStatus();
+			timer = setTimeout(step, PAUSE_MS);
+			return;
+		}
+
+		var cost = job.units(act.label);
+		if (spent + cost > want) {
+			return stop('the next ' + job.name + ' costs ' + cost + ' '
+				+ plural(cost, job.unit) + ' and ' + (want - spent) + ' of the '
+				+ want + ' asked for ' + (want - spent === 1 ? 'is' : 'are') + ' left');
+		}
+
+		// NO `running` CHECK AFTER THIS POINT UNTIL THE COUNTING IS DONE. The
+		// request has gone; the step happened whether or not Stop was pressed
+		// while it was out, and dropping the gems and the count because the
+		// answer came back a moment late would make the totals a lie about the
+		// day. Stop is honoured by not scheduling the next one.
+		return submit(act).then(function (res) {
+			var rdoc = parse(res);
+			var text = (rdoc.body ? rdoc.body.textContent : res) || '';
+
+			// STILL OFFERING THE SAME BUTTON means nothing was taken -- out of
+			// adventures, taken between the two requests, or something this has
+			// never seen. Whatever it was, going on would just do it again.
+			if (action(rdoc, job)) {
+				return stop('the ' + job.name + ' at ' + e.xy + ' did not give — '
+					+ firstWords(text));
+			}
+			if (!acquired(text)) {
+				return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — '
+					+ firstWords(text));
+			}
+			collect(text);
+
+			spent += cost;
+			took++;
+			gone = 0;
+			drawStatus();
+			if (!running) return;
+			timer = setTimeout(step, PAUSE_MS);
+		});
+	}).catch(function (err) {
+		stop('stopped on an error: ' + (err && err.message ? err.message : err));
+	});
+}
+
+// Enough of KoL's own words to say why it refused, and no more: the status line
+// is one line, and the game's answer to "you have no adventures left" is short
+// and at the top of it.
+function firstWords(text) {
+	var t = String(text).replace(/\s+/g, ' ').trim();
+	return t.length > 160 ? t.slice(0, 160) + '…' : (t || 'it said nothing');
+}
+
+// ------------------------------------------------------------------ the bar
+
+// UNDER crimbo26_dist.js's ROW WHEN THERE IS ONE, under the page's filter box
+// when there is not. The two files are independent -- this one needs nothing
+// from that one -- and the fallback is what keeps that true: either can be
+// removed without the other losing its place.
+function bar() {
+	var b = document.getElementById(BAR_ID);
+	if (b) return b;
+	var after = document.getElementById('ehlbar');
+	if (!after) {
+		var clear = document.getElementById('accclear');
+		after = clear && clear.parentNode;
+	}
+	if (!after || !after.parentNode) return null;
+	b = document.createElement('p');
+	b.id = BAR_ID;
+	after.parentNode.insertBefore(b, after.nextSibling);
+	return b;
+}
+
+function addJob(b, k) {
+	var job = JOBS[k];
+	var label = document.createElement('label');
+	label.htmlFor = boxId(k);
+	label.title = k === 'vein'
+		? 'How many adventures to spend mining Gem Veins, one after the next, '
+			+ 'in the order the list has them'
+		: 'How many adventures to spend taking Gem Piles, farthest from the '
+			+ 'entrance first. One you have no elemental protection for is '
+			+ 'passed over, which spends nothing';
+	var box = document.createElement('input');
+	box.type = 'number';
+	box.id = boxId(k);
+	box.min = '1';
+	box.max = String(job.max);
+	box.value = String(turns[k]);
+	box.style.width = '4em';
+	box.addEventListener('change', function () {
+		turns[k] = clamp(k, +box.value);
+		box.value = String(turns[k]);
+		try { localStorage.setItem(numKey(k), String(turns[k])); } catch (e) {}
+		drawStatus();
+	});
+	label.appendChild(box);
+	label.appendChild(document.createTextNode(' ' + plural(turns[k], job.unit)));
+	b.appendChild(label);
+
+	var go = document.createElement('button');
+	go.id = goId(k);
+	go.type = 'button';
+	go.textContent = goLabel(k);
+	go.addEventListener('click', function () { start(k); });
+	b.appendChild(go);
+}
+
+// WHICH ELEMENT, and "Any" for all five. A menu rather than five checkboxes:
+// one element at a time is what the page can act on, and five boxes would
+// invite a two-element answer it cannot give.
+//
+// Filled from the groups the page is showing, and refilled when the page has
+// finished loading them -- at the moment this runs the room fetch is normally
+// still out, so the only honest first state is "Any" on its own.
+function addElements(b) {
+	var sel = document.createElement('select');
+	sel.id = ELEM_ID;
+	sel.title = 'Take only piles of one element, or Any for all of them';
+	sel.addEventListener('change', function () {
+		elem = sel.value;
+		try { localStorage.setItem(ELEM_KEY, elem); } catch (e) {}
+		drawStatus();
+	});
+	b.appendChild(sel);
+	fillElements();
+}
+
+function fillElements() {
+	var sel = document.getElementById(ELEM_ID);
+	if (!sel) return;
+	var els = pileElements();
+	// The remembered element is kept in the menu even when no pile of it is
+	// showing, so a reload in the middle of a Cold run does not silently turn
+	// into an Any run.
+	if (elem && els.indexOf(elem) < 0) els.push(elem);
+	var wanted = [''].concat(els.sort());
+	var have = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+	if (String(have) === String(wanted)) return;
+	sel.innerHTML = '';
+	wanted.forEach(function (v) {
+		var o = document.createElement('option');
+		o.value = v;
+		o.textContent = v || 'Any element';
+		sel.appendChild(o);
+	});
+	sel.value = elem;
+	drawStatus();
+}
+
+function build() {
+	var b = bar();
+	if (!b || document.getElementById(goId('vein'))) return;
+
+	addJob(b, 'vein');
+	addJob(b, 'pile');
+	addElements(b);
+
+	var halt = document.createElement('button');
+	halt.id = STOP_ID;
+	halt.type = 'button';
+	halt.textContent = 'Stop';
+	halt.style.display = 'none';
+	halt.title = 'Finish the one in hand and do no more';
+	halt.addEventListener('click', function () { stop('stopped by hand'); });
+	b.appendChild(halt);
+
+	var log = document.createElement('span');
+	log.id = LOG_ID;
+	log.className = 'c26status';
+	b.appendChild(log);
+
+	// WHAT CAME OUT, on a line of its own. It is the answer rather than a
+	// control, it grows as the run goes on, and it is the part worth reading
+	// afterwards -- so it is not squeezed in beside the number boxes.
+	var gotEl = document.createElement('p');
+	gotEl.id = GOT_ID;
+	gotEl.className = 'c26status';
+	b.parentNode.insertBefore(gotEl, b.nextSibling);
+
+	// The rooms arrive from a fetch that is normally still out at this point,
+	// so the element menu is filled again once they land. Cheap, and a no-op
+	// once the menu matches.
+	setInterval(fillElements, 2000);
+
+	drawStatus();
+}
+
+// The tag is spliced in before </body>, so #acc and its filter box exist by the
+// time this runs. The guard is here because that placement is crimbo26.ash's to
+// choose and this file should not break if it moves.
+if (document.readyState === 'loading') {
+	document.addEventListener('DOMContentLoaded', build);
+} else {
+	build();
+}
+
+})();
