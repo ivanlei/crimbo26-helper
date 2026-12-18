@@ -59,6 +59,18 @@ interest is reached by its coordinates and not walked to, so distance costs
 nothing — but the labyrinth is shared and dug outward from one entrance, so the
 near piles are the ones everybody else is standing next to.
 
+**The Filter box picks which veins get mined.** Whatever you type into the
+page's own Filter box narrows the veins the button works down, and not just the
+ones it draws -- so to mine one kind of vein, type the words its rows start
+with and press Mine. The button says which while a filter is on ("Mine 20 turns
+of veins matching “diamond”"), and a filter nothing matches refuses
+rather than quietly mining something else. The box takes text or a regular
+expression, exactly as the list does, because it is the list's own matcher
+doing the work.
+
+The piles ignore the box: the element menu beside the buttons already chooses
+which piles, off each pile's own title rather than off its row.
+
 **The element menu** takes piles of one element at a time, and is filled from
 the pile groups the page is actually showing rather than from a list in the
 code.

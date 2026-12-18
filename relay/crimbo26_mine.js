@@ -38,7 +38,9 @@
 // "Pile of Cold Gems" -- and each entry is {t, xy, h, i, n}: the row's text,
 // its coordinates, the link the row points at, the room's index and the name
 // it sorts under. accBuild() has already dropped everything spent, hidden or
-// locked, so the list is the live one and needs no filtering here.
+// locked, so nothing here has to work out what is still available. What it
+// does have to honour is the page's own Filter box, which is the player
+// saying which of the available points they actually want; see pageFilter().
 //
 // Reading accData rather than the rendered rows matters: a closed heading
 // draws no rows at all (accRenderSection writes an empty <ul> for one), and
@@ -149,6 +151,10 @@ var JOBS = {
 		// is cheaper than any other and the list's own is the least surprising.
 		farthest: false,
 		elements: false,
+		// THE FILTER BOX NARROWS THIS ONE. A vein's row names the kind of vein
+		// it is, so the box is how a player says which kind they want: type
+		// the words that kind starts with and only those get mined.
+		filtered: true,
 		max: 250,
 		start: 20
 	},
@@ -171,6 +177,12 @@ var JOBS = {
 		// on this page can tell you the walk.
 		farthest: true,
 		elements: true,
+		// NOT NARROWED BY THE BOX, because the element menu beside these
+		// buttons already chooses which piles, and off the pile's own title
+		// rather than off its row. Two narrowings on one list would be two
+		// ways to say the same thing, and a silent disagreement when they
+		// said different things.
+		filtered: false,
 		max: 250,
 		start: 20
 	}
@@ -340,6 +352,48 @@ function pileElements() {
 	return out.sort();
 }
 
+// THE PAGE'S OWN FILTER BOX, read live off the box and not out of the copy it
+// keeps in localStorage -- the box is what the player is looking at, and the
+// two part company the moment anything else writes that key.
+//
+// THE PAGE'S OWN MATCHER TOO, where the page still offers it. The box takes
+// text or a regular expression, case-insensitively unless the pattern carries
+// a capital, falling back to a plain substring when the pattern will not
+// compile. Every one of those decisions is accFilterMatch()'s, and reusing it
+// is what stops this file and the list disagreeing about what a pattern means.
+// The three lines below are the same three lines, for a page that has renamed
+// it, and are the only part of this that can drift.
+//
+// MATCHED AGAINST THE STRING THE PAGE MATCHES, the point's own text and its
+// coordinates. accRenderSection() filters on `e.t + ' ' + e.xy`, so matching
+// anything else would let a row be on screen and not mined, or mined and not
+// on screen -- which is the whole of what this is for.
+function pageFilter() {
+	var box = document.getElementById('accfilter');
+	var raw = box ? (box.value || '').trim() : '';
+	if (!raw) return null;
+
+	if (typeof window.accFilterMatch === 'function') {
+		var f = window.accFilterMatch(raw);
+		if (f) return { text: raw, test: f };
+	}
+
+	try {
+		var re = new RegExp(raw, /[A-Z]/.test(raw.replace(/\\./g, '')) ? '' : 'i');
+		return { text: raw, test: function (t) { return re.test(t); } };
+	} catch (e) {
+		var low = raw.toLowerCase();
+		return { text: raw, test: function (t) { return t.toLowerCase().indexOf(low) >= 0; } };
+	}
+}
+
+// The player's own words, for a label or a refusal to say back to them.
+// Truncated because a regular expression can be as long as you like and the
+// row it is written into cannot.
+function quoted(s) {
+	return '\u201c' + (s.length > 24 ? s.slice(0, 23) + '\u2026' : s) + '\u201d';
+}
+
 // Every point of this job's kind the page knows about right now. null, rather
 // than an empty list, when the page has not built its list yet -- a labyrinth
 // still loading and a labyrinth with nothing left are different answers and get
@@ -347,6 +401,7 @@ function pileElements() {
 function points(job) {
 	var acc = typeof window.c26acc === 'function' ? window.c26acc() : null;
 	if (!acc || !acc.poi) return null;
+	var f = job.filtered ? pageFilter() : null;
 	var out = [];
 	Object.keys(acc.poi).forEach(function (k) {
 		if (!job.group.test(k)) return;
@@ -358,7 +413,11 @@ function points(job) {
 			var m = PILE_ELEM.exec(k);
 			if (!m || m[1] !== elem) return;
 		}
-		(acc.poi[k] || []).forEach(function (e) { if (e && e.h) out.push(e); });
+		(acc.poi[k] || []).forEach(function (e) {
+			if (!e || !e.h) return;
+			if (f && !f.test(e.t + ' ' + e.xy)) return;
+			out.push(e);
+		});
 	});
 	return out;
 }
@@ -437,7 +496,10 @@ function esc(t) {
 // about to do is not the same thing with Cold chosen as with nothing chosen.
 function goLabel(k) {
 	var n = turns[k], t = n + ' ' + plural(n, 'turn');
-	if (k === 'vein') return 'Mine ' + t + ' of veins';
+	if (k === 'vein') {
+		var f = JOBS.vein.filtered ? pageFilter() : null;
+		return 'Mine ' + t + ' of veins' + (f ? ' matching ' + quoted(f.text) : '');
+	}
 	return 'Take ' + t + ' of ' + (elem ? elem + ' ' : '') + 'piles';
 }
 
@@ -498,8 +560,10 @@ function step() {
 		var added = refill(job);
 		if (added === null) return stop('the page stopped answering for the room list');
 		if (!added) {
+			var none = job.filtered ? pageFilter() : null;
 			return stop('no ' + (job.elements && elem ? elem + ' ' : '')
-				+ plural(2, job.name) + ' left');
+				+ plural(2, job.name)
+				+ (none ? ' match ' + quoted(none.text) : ' left'));
 		}
 	}
 
@@ -610,7 +674,8 @@ function addJob(b, k) {
 	label.htmlFor = boxId(k);
 	label.title = k === 'vein'
 		? 'How many adventures to spend mining Gem Veins, one after the next, '
-			+ 'in the order the list has them'
+			+ 'in the order the list has them. With the Filter box above in '
+			+ 'use, only the veins it leaves on screen are mined'
 		: 'How many adventures to spend taking Gem Piles, farthest from the '
 			+ 'entrance first. One you have no elemental protection for is '
 			+ 'passed over, which spends nothing';
@@ -715,6 +780,13 @@ function build() {
 	// so the element menu is filled again once they land. Cheap, and a no-op
 	// once the menu matches.
 	setInterval(fillElements, 2000);
+
+	// THE BUTTON NAMES THE FILTER, so it cannot be left saying what the box
+	// said a moment ago. The page has its own listener on this box and both
+	// run; this one redraws nothing but our own row. Reading the box on every
+	// draw rather than remembering it is what keeps the two in step.
+	var fbox = document.getElementById('accfilter');
+	if (fbox) fbox.addEventListener('input', function () { drawStatus(); });
 
 	drawStatus();
 }
