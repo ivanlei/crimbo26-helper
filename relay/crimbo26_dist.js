@@ -228,7 +228,10 @@ function coords(li) {
 // the way.
 function zoneOf(li) {
 	var a = li.querySelector('a');
-	var t = (a ? a.textContent : li.textContent) || '';
+	return zoneText((a ? a.textContent : li.textContent) || '');
+}
+
+function zoneText(t) {
 	t = t.replace(/^Dig through, next to /, '');
 	var i = t.lastIndexOf(', in ');
 	if (i >= 0) t = t.slice(i + 5);
@@ -248,13 +251,17 @@ function zoneOf(li) {
 // fourth initial that is the same T for all of them. A hyphenated word --
 // Zero-Fun, Xylophone-Store -- is one word and gives one letter, which is what
 // the page itself treats it as.
-function nameScore(li) {
+function nameScore(zone) {
 	if (INITIALS.length < 2) return 0;
-	var got = letters(zoneOf(li).replace(/^The /, '').split(/\s+/).map(function (w) {
+	var got = letters(zone.replace(/^The /, '').split(/\s+/).map(function (w) {
 		return w.charAt(0).toUpperCase();
 	}).join('')), n = 0, i;
 	for (i = 0; i < got.length; i++) if (INITIALS.indexOf(got[i]) >= 0) n++;
 	return n;
+}
+
+function matchesName(score) {
+	return INITIALS.length < 2 || score >= 2;
 }
 
 // THE ZONE'S OWN WORDS, not the whole row. A point of interest's row reads
@@ -314,8 +321,8 @@ function decorate(root) {
 		// three paints the zone orange whether the filter is on or off --
 		// it is a property of the name, and hiding its neighbours does not
 		// make it any more or less true.
-		li.ehlScore = nameScore(li);
-		li.ehlName = INITIALS.length < 2 || li.ehlScore >= 2;
+		li.ehlScore = nameScore(zoneOf(li));
+		li.ehlName = matchesName(li.ehlScore);
 		if (li.ehlScore >= 3) paintZone(li);
 
 		// The room's own index, the number the poll speaks in. accLink()
@@ -777,14 +784,22 @@ function controlBar() {
 	return bar;
 }
 
-function addBox(bar, id, key, text, title, get, set) {
-	if (!bar || document.getElementById(id)) return;
+function checkbox(bar, id, text, title) {
 	var label = document.createElement('label');
 	label.htmlFor = id;
 	label.title = title;
 	var box = document.createElement('input');
 	box.type = 'checkbox';
 	box.id = id;
+	label.appendChild(box);
+	label.appendChild(document.createTextNode(' ' + text));
+	bar.appendChild(label);
+	return box;
+}
+
+function addBox(bar, id, key, text, title, get, set) {
+	if (!bar || document.getElementById(id)) return;
+	var box = checkbox(bar, id, text, title);
 	box.checked = get();
 	box.addEventListener('change', function () {
 		set(box.checked);
@@ -801,9 +816,39 @@ function addBox(bar, id, key, text, title, get, set) {
 		// this way, and nothing else would have told it.
 		buildSheets();
 	});
-	label.appendChild(box);
-	label.appendChild(document.createTextNode(' ' + text));
-	bar.appendChild(label);
+	return box;
+}
+
+// Use the game's Filter box so the list and Mine veins share one matcher.
+// The preset follows the actual field, including a filter restored by KoL.
+function addDiamondFilter(bar) {
+	var field = document.getElementById('accfilter');
+	if (!field || document.getElementById('ehldiamonds')) return;
+	var pattern = 'The (Awful|Bestial|Calamitous|Detestable|Evil|Fiendish|Grody|Horrible|'
+		+ 'Insufferable|Junk|Karmic|Loathsome|Malignant|Nasty|Obscene|Pernicious|Quiet|'
+		+ 'Ruined|Scary|Terrible|Uninviting|Vexatious|Wretched)';
+	var box = checkbox(bar, 'ehldiamonds', 'Filter diamonds',
+		'Show Hell diamond areas and mine only matching veins. Uncheck to restore your previous filter.');
+	var previous = '';
+	function sync() {
+		box.checked = field.value === pattern;
+		if (!box.checked) previous = '';
+	}
+	function apply(value) {
+		field.value = value;
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	box.addEventListener('change', function () {
+		if (box.checked) previous = field.value;
+		apply(box.checked ? pattern : previous);
+	});
+	field.addEventListener('input', sync);
+	var clear = document.getElementById('accclear');
+	if (clear) clear.addEventListener('click', function () {
+		// Clear can reset the field without firing an input event.
+		if (box.checked) apply('');
+	});
+	sync();
 }
 
 // How many a list shows. Beside its checkbox rather than in the view, because
@@ -897,14 +942,20 @@ function addBoxes() {
 
 	addNumber(bar);
 
-	addBox(bar, NAME_ID, NAME_KEY, 'Filter names',
+	var names = addBox(bar, NAME_ID, NAME_KEY, 'Filter names',
 		INITIALS.length < 2
 			? 'Unavailable: the page did not say what to match against'
 			: 'Show only zones whose three words start with two different '
 				+ 'letters out of ' + INITIALS.join(', ')
-				+ '. Gem piles are never filtered.',
+				+ '. Mine veins uses this filter. Gem piles are never filtered.',
 		function () { return nameOn; }, function (v) { nameOn = v; });
 
+	// Closed groups have no rendered rows. Share the same scoring rule with
+	// the miner so it can filter the underlying room data too.
+	if (names) names.ehlMatches = function (text) {
+		return matchesName(nameScore(zoneText(text || '')));
+	};
+	addDiamondFilter(bar);
 	addStatus(bar);
 }
 

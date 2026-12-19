@@ -186,13 +186,31 @@ A number box and a button for each kind, plus an element menu and a Stop:
 
 | | budget | order | |
 |---|---|---|---|
-| **Gem Vein** | turns | the list's own | 1 adventure each |
+| **Gem Vein** | turns | game order or farthest first | 1 adventure each |
 | **Gem Pile** | turns | farthest from the entrance first | 1 adventure each |
+
+Check **Farthest veins first** beside **Mine veins** to mine the matching
+veins in descending order of straight-line distance from (0, 0), just like
+piles. The browser remembers this setting. It starts off. Uncheck it between
+waves to return to game order. The **Farthest first** checkbox above controls
+the visible lists independently.
 
 **Farthest first** for the piles is about contention, not cost: a point of
 interest is reached by its coordinates and not walked to, so distance costs
 nothing — but the labyrinth is shared and dug outward from one entrance, so the
 near piles are the ones everybody else is standing next to.
+
+**Filter diamonds** next to **Filter names** fills the Filter box with the
+23 area prefixes for Hell diamonds. This narrows the room list and **Mine
+veins** to matching areas. Drops can still vary. Uncheck it to restore your
+previous filter on this page. Editing the box switches the preset off, and
+**Clear** removes the filter entirely.
+
+**Filter names** also applies to **Mine veins**. With both filters checked,
+only diamond areas that match at least two distinct character initials
+qualify. The miner applies these filters before sorting by distance.
+Expand **Veins mined this wave** for the confirmed pickup order, coordinates
+and distances. The list resets at the start of the next wave.
 
 **The Filter box picks which veins get mined.** Whatever you type into the
 page's own Filter box narrows the veins the button works down, and not just the
@@ -200,7 +218,7 @@ ones it draws -- so to mine one kind of vein, type the words its rows start
 with and press **Mine veins**. The button reads **Mine veins · filtered**
 while a filter is active. Hover over it to see the filter text. If no veins
 match, the helper stops. The box accepts text or a regular expression using
-the page's own matcher. Changing the filter during mining stops the wave
+the page's own matcher. Changing either filter during mining stops the wave
 after the current room. Press **Mine veins** again to use the new selection.
 
 The piles ignore the box: the element menu beside the buttons already chooses
