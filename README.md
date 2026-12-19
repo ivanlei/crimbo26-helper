@@ -19,13 +19,13 @@ player mall potions within your limits, or skip a blocked pile.
 Run this once in KoLmafia's graphical CLI (gCLI).
 
 ```text
-git checkout sticky-ricky-01/crimbo26-helper
+git checkout ivanlei/crimbo26-helper
 ```
 
 To update an existing Git installation, run
 
 ```text
-git update sticky-ricky-01-crimbo26-helper
+git update ivanlei-crimbo26-helper
 ```
 
 Reload the labyrinth page after installing or updating. For a manual
