@@ -6,7 +6,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 	const page = await browser.newPage();
 	try {
 		page.setDefaultTimeout(3000);
-		await page.setContent('<div id="acc"><p id="ehlbar"></p></div>');
+		await page.setContent('<div id="acc"><input id="accfilter"><p id="ehlbar"></p></div>');
 		await page.evaluate(({ scenario, overrides }) => {
 			const prefs = { casts: false, enabled: false, skip: false, daily: 0,
 				perpile: 0, fallback: 0, charged: 0, ...overrides };
@@ -20,7 +20,9 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 				h: 'pile' + (i ? 1 : 2)
 			}));
 			const vein = { i: 20, t: 'Diamond', xy: '5, 5', h: 'vein' };
-			window.c26acc = () => ({ poi: { [title]: points, 'Gem Vein': [vein] } });
+			const veins = [vein, { i: 21, t: 'Diamond', xy: '6, 6', h: 'vein2' },
+				{ i: 22, t: 'Ruby', xy: '7, 7', h: 'vein3' }];
+			window.c26acc = () => ({ poi: { [title]: points, 'Gem Vein': veins } });
 			const day = { day: 555, adv: 0, diamond: 0, ruby: 0, sapphire: 0, emerald: 0, hematite: 0, amethyst: 0 };
 			const timeout = window.setTimeout;
 			window.setTimeout = (fn, ms) => timeout(fn, ms === 900 ? 10 : ms);
@@ -71,7 +73,10 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('Left');
 				}
 				if (url === 'choice.php') {
-					if (current === 'vein') return new Response('You acquire Hell diamond (7)' +
+					if (current === 'vein' && scenario === 'changedFilter') {
+						document.getElementById('accfilter').value = 'Ruby';
+					}
+					if (current.startsWith('vein')) return new Response('You acquire Hell diamond (7)' +
 						'You acquire 3 Hell rubies You acquire an item: rock');
 					if (spooky) {
 						if (scenario === 'spookyTurnOnly') used++;
@@ -86,7 +91,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('You acquire an item: Hell emerald');
 				}
 				current = url;
-				if (url === 'vein') return new Response(button.replace('Pick them Up (1)', 'Mine the Vein (2 Adventures)'));
+				if (url.startsWith('vein')) return new Response(button.replace('Pick them Up (1)', 'Mine the Vein (2 Adventures)'));
 				if (scenario === 'spookyAuto' && boosted) gain();
 				if (scenario === 'other') return new Response('<input name="whichchoice" value="999">');
 				if (url === 'pile1' || (boosted && scenario !== 'repeat') ||
@@ -97,6 +102,23 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 		await page.addScriptTag({ path: 'relay/crimbo26_mine.js' });
 		const ready = () => page.waitForFunction(() => !document.querySelector('#ehlminepilego').disabled);
 		await ready();
+		if (scenario === 'filter' || scenario === 'changedFilter') {
+			const mine = async (filter, budget) => {
+				await page.fill('#accfilter', filter);
+				await page.fill('#ehlmineveinn', String(budget));
+				await page.click('#ehlmineveingo');
+				await ready();
+			};
+			await mine('Diamond', scenario === 'filter' ? 2 : 4);
+			assert.deepEqual(await page.evaluate(() => window.calls), ['vein', 'choice.php']);
+			await mine('No match', 2);
+			assert.deepEqual(await page.evaluate(() => window.calls), ['vein', 'choice.php']);
+			await mine('Ruby', 2);
+			await mine('Diamond', 2);
+			assert.deepEqual(await page.evaluate(() => window.calls),
+				['vein', 'choice.php', 'vein3', 'choice.php', 'vein2', 'choice.php']);
+			return;
+		}
 		if (scenario === 'refusal') {
 			await page.click('.ehlsettings summary');
 			await page.check('#ehlshopenabled');
@@ -133,6 +155,9 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 async function main() {
 	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 	try {
+		await run(browser, 'filter');
+		await run(browser, 'changedFilter');
+		console.log('PASS vein filter changes between waves and during a wave');
 		const leave = 'crimbo26.php?action=leave', pick = 'choice.php';
 		const boost = ['boost', 'stench', '51'];
 		const paid = { skip: true, enabled: true, daily: 2000, perpile: 500, fallback: 50 };

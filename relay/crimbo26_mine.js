@@ -182,6 +182,7 @@ var want = 0;          // units asked for
 var spent = 0;         // units used
 var took = 0;          // points actually taken
 var gone = 0;          // points in a row that gave nothing
+var veinFilter = '';   // filter in force when the vein queue was built
 var queues = {};       // job -> points still to try
 var tried = {};        // job -> room index -> 1, so a refill never repeats one
 var got = {};          // item name -> how many, over the whole run
@@ -350,9 +351,13 @@ function pileElements() {
 // coordinates. accRenderSection() filters on `e.t + ' ' + e.xy`, so matching
 // anything else would let a row be on screen and not mined, or mined and not
 // on screen -- which is the whole of what this is for.
-function pageFilter() {
+function filterText() {
 	var box = document.getElementById('accfilter');
-	var raw = box ? (box.value || '').trim() : '';
+	return box ? (box.value || '').trim() : '';
+}
+
+function pageFilter() {
+	var raw = filterText();
 	if (!raw) return null;
 
 	if (typeof window.accFilterMatch === 'function') {
@@ -633,11 +638,7 @@ function esc(t) {
 		.replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// The button says the whole of what pressing it will do, which is why there is
-// no dialog in front of it: a button reading "Mine 20 turns of veins" beside the
-// box the 20 was typed into has already asked the question a confirm box would
-// ask. The pile button names the element for the same reason -- what it is
-// about to do is not the same thing with Cold chosen as with nothing chosen.
+// The tooltip includes the adventure budget and the active filter or element.
 function goLabel(k) {
 	var n = turns[k], t = n + ' ' + plural(n, 'turn');
 	if (k === 'vein') {
@@ -896,14 +897,13 @@ function stop(why) {
 	drawStatus();
 }
 
-// A SECOND RUN PICKS UP WHERE THE FIRST LEFT OFF, which is why `queues` and
-// `tried` are not cleared here. ONE QUEUE PER JOB, so that starting the other
-// one does not throw away points this one has already marked as tried -- they
-// would then never be offered again, which a single shared queue did.
-//
-// A refill adds newly dug rooms. Changing the element releases unvisited
-// piles, and maximizing makes skipped piles eligible again. Neither operation
-// releases a pile that was already collected.
+// Refill marks queued points as tried. Release only unvisited entries when
+// the selection changes so a new wave cannot repeat a completed pickup.
+function releaseQueue(k) {
+	queues[k].forEach(function (e) { delete tried[k][e.i]; });
+	queues[k] = [];
+}
+
 async function start(k) {
 	if (busy() || (k === 'pile' && editing)) return;
 	skipped = 0;
@@ -912,6 +912,10 @@ async function start(k) {
 	waveKey = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 	retried = null;
 	var job = JOBS[k];
+	if (job.filtered && filterText() !== veinFilter) {
+		releaseQueue(k);
+		veinFilter = filterText();
+	}
 	var all = refill(job);
 	if (all === null) {
 		where = 'the labyrinth has not finished loading';
@@ -940,6 +944,10 @@ async function step() {
 
 	if (spent >= want) {
 		return stop('');
+	}
+	// Finish any room already opened, then require a new click for a new filter.
+	if (job.filtered && filterText() !== veinFilter) {
+		return stop('vein filter changed · press Mine veins to use the new filter');
 	}
 	if (gone >= MAX_GONE[job.name]) {
 		return stop(MAX_GONE[job.name] + ' ' + plural(2, job.name) + ' in a row gave '
@@ -1095,10 +1103,7 @@ function addElements(b) {
 	sel.setAttribute('aria-label', 'Pile element');
 	sel.title = 'Take only piles of one element, or Any for all of them';
 	sel.addEventListener('change', function () {
-		// Refill marks even unvisited piles as tried. Release only those
-		// entries so a resumed run matches the newly selected resistance.
-		queues.pile.forEach(function (e) { delete tried.pile[e.i]; });
-		queues.pile = [];
+		releaseQueue('pile');
 		elem = sel.value;
 		try { localStorage.setItem(ELEM_KEY, elem); } catch (e) {}
 		drawStatus();

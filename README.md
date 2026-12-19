@@ -177,7 +177,8 @@ ones it draws -- so to mine one kind of vein, type the words its rows start
 with and press **Mine veins**. The button reads **Mine veins · filtered**
 while a filter is active. Hover over it to see the filter text. If no veins
 match, the helper stops. The box accepts text or a regular expression using
-the page's own matcher.
+the page's own matcher. Changing the filter during mining stops the wave
+after the current room. Press **Mine veins** again to use the new selection.
 
 The piles ignore the box: the element menu beside the buttons already chooses
 which piles, off each pile's own title rather than off its row.
