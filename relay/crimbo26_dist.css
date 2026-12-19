@@ -60,25 +60,26 @@
    zone's name beside it is the blue link and the thing being read. */
 #acc .c26el { color: #555; }
 
-/* OUR OWN ROW OF CONTROLS, under the page's filter box and Clear button. The
-   spacing lives here rather than on each control, so the order they are added
-   in is the only thing that decides how the row reads.
-
-   nowrap on each item keeps a checkbox with its words and the number box with
-   "rows in each sheet"; the row itself is still free to wrap between items on
-   a narrow window, which is the wrapping that does no harm. */
+/* Keep the list tools apart from controls which spend adventures. */
+#acc #ehlbar, #acc #ehlbar label, #acc #ehlstatus {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+}
 #acc #ehlbar {
-	margin: 0.3em 0 0.6em;
+	margin: 6px 0;
+	gap: 7px 15px;
+	color: #29444d;
+	font: 13px/1.4 system-ui, sans-serif;
 }
-#acc #ehlbar > * {
-	margin-right: 1.25em;
-	white-space: nowrap;
+#acc #ehlbar input { margin: 0; accent-color: #167467; }
+#acc #ehlstatus { margin-left: auto; gap: 10px; }
+#acc #ehlbar input[type=number], #acc .c26refresh {
+	font: inherit; border: 1px solid #91a7aa; border-radius: 4px;
+	background: white; padding: 3px 6px; color: #1f4750;
 }
-#acc #ehlbar > *:last-child { margin-right: 0; }
-
-/* The status line. Grey like the coordinates it sits near (#acc .xy), since it
-   is the same kind of aside -- and the same class carries the "nothing to show
-   yet" line inside a sheet, which wants the colour and nothing else. */
-#acc .c26status { color: #555; }
-#acc .c26status b { color: #000; }
-#acc .c26refresh { margin-left: 0.6em; }
+#acc #ehlbar label, #acc .c26refresh { cursor: pointer; }
+#acc .c26refresh:hover { background: #edf7f5; }
+#acc .c26status { color: #49616a; }
+#acc .c26status b { color: #18353c; }

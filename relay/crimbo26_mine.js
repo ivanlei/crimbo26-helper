@@ -103,17 +103,8 @@ var MAX_GONE = { vein: 12, pile: 100 };
 // actually costs.
 var COST = /\((\d+)\s*Adventure/i;
 
-// "You acquire Hell ruby (80)" and "You acquire an item: Hell hematite", which
-// is the singular form of the same line.
-//
-// THE SINGULAR FORM HAS NOTHING TO STOP AT -- no count, no bracket -- so it
-// takes the rest of the line and has the name cut out of it afterwards. Read
-// off a textContent, two of these lines can end up on one line with only
-// whitespace between them, and a pattern that simply allowed spaces in a name
-// swallowed the next sentence whole: "Hell ruby  You acquire Hell sapphire".
-var ACQUIRE_N = /You acquire\s+([A-Za-z][A-Za-z' -]*?)\s*\((\d[\d,]*)\)/g;
-var ACQUIRE_1 = /You acquire an item:[^\S\n]*([A-Za-z][^\n]*)/g;
-var NEXT_LINE = /\s{2,}|You acquire/;
+// Both KoL's item text and Mafia's formatted quantities are seen here.
+var REWARD = /You\s+acquire\s+(?:an item:\s*)?(?:([\d,]+)\s+)?Hell\s+(diamond|ruby|rubies|sapphire|emerald|hematite|amethyst)s?(?=\b|You acquire)(?:\s*\(([\d,]+)\))?/gi;
 
 // The element out of a pile group's own key: "Pile of Cold Gems" -> "Cold".
 // Taken from the key rather than from a list of elements, so a sixth kind
@@ -306,23 +297,17 @@ function submit(act) {
 // nothing, which would be a lie about the game and a bug in this file.
 function acquired(text) { return /You acquire/i.test(text); }
 
-// Everything the reply says was acquired, counted into the run's running total.
-// Read off the text rather than the markup: KoLmafia rewrites item names on the
-// way through -- its own tooltips, and any relay override that renames items --
-// so the tags around a name are not ours to rely on, while the words between
-// them are. A name these miss
-// costs the totals line a number and costs the run nothing.
-function collect(text) {
-	var m;
-	ACQUIRE_N.lastIndex = 0;
-	while ((m = ACQUIRE_N.exec(text))) {
-		got[m[1]] = (got[m[1]] || 0) + +m[2].replace(/,/g, '');
+function collect(text, expected) {
+	var m, found = false;
+	REWARD.lastIndex = 0;
+	while ((m = REWARD.exec(text))) {
+		var name = 'Hell ' + m[2].toLowerCase().replace(/rubies$/, 'ruby');
+		var n = Number((m[1] || m[3] || '1').replace(/,/g, ''));
+		if ((expected && name !== expected) || !Number.isSafeInteger(n) || n <= 0) continue;
+		got[name] = (got[name] || 0) + n;
+		found = true;
 	}
-	ACQUIRE_1.lastIndex = 0;
-	while ((m = ACQUIRE_1.exec(text))) {
-		var name = m[1].split(NEXT_LINE)[0].trim();
-		if (name) got[name] = (got[name] || 0) + 1;
-	}
+	return found;
 }
 
 // ---------------------------------------------------------------- the queue
@@ -439,15 +424,160 @@ function refill(job) {
 	return added;
 }
 
+// A wave starts at each Mine or Take click. Persist only the new gain from
+// each completed action. A page reload reads the character's current KoL day.
+var GEMS = ['diamond', 'ruby', 'sapphire', 'emerald', 'hematite', 'amethyst'];
+var daily = null, loadingStats = false, savedWave = {};
+var waveKey = '', statsError = false;
+
+function gemCounts() {
+	var counts = {};
+	GEMS.forEach(function (key) { counts[key] = got['Hell ' + key] || 0; });
+	return counts;
+}
+
+function gemTotal(counts) {
+	return GEMS.reduce(function (n, key) { return n + counts[key]; }, 0);
+}
+
+function number(n) { return n.toLocaleString('en-US'); }
+function average(total, adv) {
+	return adv ? (total / adv).toLocaleString('en-US', {
+		minimumFractionDigits: 2, maximumFractionDigits: 2
+	}) : '—';
+}
+
+function displayYield() {
+	var wave = gemCounts();
+	function put(id, value) {
+		var el = document.getElementById(id);
+		if (el && el.textContent !== value) el.textContent = value;
+	}
+	function metric(scope, counts, adv) {
+		var total = counts && gemTotal(counts);
+		put(scope + 'total', counts ? number(total) : '—');
+		put(scope + 'adv', counts ? number(adv) : '—');
+		put(scope + 'avg', counts ? average(total, adv) : '—');
+	}
+	metric('ehlwave', wave, spent);
+	metric('ehlday', daily, daily && daily.adv);
+	GEMS.forEach(function (key) {
+		put('ehlwave' + key, number(wave[key]));
+		put('ehlday' + key, daily ? number(daily[key]) : '—');
+	});
+	put('ehlsync', statsError ? 'Daily totals unavailable. Reload to reconnect.' : '');
+}
+
+async function syncYield(op, cost) {
+	var counts = gemCounts(), fields = { op: op, pwd: window.ehlResPwd };
+	if (op === 'add') {
+		if (!daily) return;
+		fields.day = daily.day;
+		fields.tag = waveKey + '-' + spent;
+		fields.adv = cost;
+		GEMS.forEach(function (key) { fields[key] = counts[key] - (savedWave[key] || 0); });
+	}
+	try {
+		var response = await fetch('/crimbo26_stats.ash', {
+			method: 'POST', credentials: 'same-origin', redirect: 'error',
+			body: new URLSearchParams(fields)
+		});
+		if (!response.ok) throw new Error('Daily totals unavailable');
+		var data = await response.json();
+		if (!GEMS.concat(['adv', 'day']).every(function (k) {
+			return Number.isSafeInteger(data[k]) && data[k] >= 0;
+		})) throw new Error('Invalid daily totals');
+		daily = data;
+		savedWave = counts;
+		statsError = false;
+	} catch (err) {
+		// A statistics failure must never replay a pickup or a purchase.
+		daily = null;
+		statsError = true;
+	}
+	displayYield();
+}
+
+function node(parent, tag, cls, text) {
+	var el = document.createElement(tag);
+	if (cls) el.className = cls;
+	if (text) el.textContent = text;
+	parent.appendChild(el);
+	return el;
+}
+
+// Small faceted cuts. Labels carry the meaning even without color.
+function stone(parent, i) {
+	var cuts = [
+		'7,3 17,3 22,10 12,22 2,10',
+		'7,2 17,2 22,9 19,18 12,22 5,18 2,9',
+		'12,1 21,9 20,17 12,23 4,17 3,9',
+		'7,2 17,2 21,6 21,18 17,22 7,22 3,18 3,6',
+		'12,1 21,6 21,17 12,23 3,17 3,6',
+		'12,1 20,7 18,20 12,23 4,18 5,8'
+	];
+	var icon = node(parent, 'span', 'ehlstone stone' + i);
+	icon.setAttribute('aria-hidden', 'true');
+	icon.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor">' +
+		'<polygon points="' + cuts[i] + '"/>' +
+		'<polygon points="' + cuts[i] + '" fill="white" opacity=".23"/>' +
+		'<path d="M4 9L12 5L20 9L12 17Z" fill="currentColor"/>' +
+		'<path d="M4 9L12 5L9 10Z" fill="white" opacity=".8"/>' +
+		'<path d="M12 5L20 9L9 10Z" fill="white" opacity=".34"/>' +
+		'<path d="M20 9L12 17L9 10Z" fill="#122b3a" opacity=".33"/>' +
+		'<path d="M4 9L9 10L12 17Z" fill="white" opacity=".12"/></svg>';
+}
+
+function addYield(b) {
+	var header = node(b, 'div', 'ehlyield');
+	[['ehlwave', 'This wave'], ['ehlday', 'Today']].forEach(function (row) {
+		var section = node(header, 'div', 'ehlmetric');
+		var group = node(section, 'div', 'ehltotal');
+		node(group, 'span', 'ehlscope', row[1]);
+		node(group, 'strong').id = row[0] + 'total';
+		node(group, 'span', 'ehlunit', 'gems');
+		var rates = node(section, 'div', 'ehlrates');
+		[['adv', 'adv'], ['avg', 'gems/adv']].forEach(function (col) {
+			var line = node(rates, 'div');
+			node(line, 'b').id = row[0] + col[0];
+			node(line, 'span', '', col[1]);
+		});
+	});
+	var gems = node(b, 'div', 'ehlsplit');
+	gems.setAttribute('role', 'group');
+	gems.setAttribute('aria-label', 'Gems this wave and today');
+	var keyLabel = node(gems, 'div', 'ehlkey');
+	node(keyLabel, 'b', '', 'Wave');
+	node(keyLabel, 'span', '', ' / Today');
+	GEMS.forEach(function (key, i) {
+		var group = node(gems, 'div', 'ehlgem');
+		stone(group, i);
+		node(group, 'span', 'ehlgemname', key[0].toUpperCase() + key.slice(1));
+		var data = node(group, 'div', 'ehlgemdata');
+		node(data, 'b').id = 'ehlwave' + key;
+		node(data, 'span', 'ehlslash', ' / ');
+		node(data, 'span').id = 'ehlday' + key;
+		group.title = 'Hell ' + key + ' · this wave / today';
+	});
+	node(b, 'div', 'ehlsync').id = 'ehlsync';
+	loadingStats = true;
+	syncYield('load').finally(function () { loadingStats = false; drawStatus(); });
+}
+
 // --------------------------------------------------------------- the status
 
 function drawStatus() {
+	displayYield();
+	var panel = document.getElementById(BAR_ID);
+	if (panel) panel.classList.toggle('ehlactive', !!running);
 	var log = document.getElementById(LOG_ID);
 	if (log) {
 		var unit = running ? running.unit : '';
 		if (running) {
 			log.innerHTML = 'Working: <b>' + spent + '</b> of ' + want + ' '
 				+ plural(want, unit) + (where ? ' · ' + esc(where) : '');
+		} else if (want && !where && spent === want) {
+			log.innerHTML = 'Wave complete · <b>' + spent + '</b> of ' + want + ' adv';
 		} else if (want) {
 			log.innerHTML = 'Stopped after <b>' + spent + '</b> of ' + want
 				+ ' · ' + esc(where);
@@ -470,10 +600,14 @@ function drawStatus() {
 	Object.keys(JOBS).forEach(function (k) {
 		var go = document.getElementById(goId(k));
 		if (!go) return;
-		go.textContent = running && running.name === k ? 'Working…' : goLabel(k);
+		go.textContent = running && running.name === k ? 'Working…'
+			: k === 'vein' ? 'Mine veins' + (pageFilter() ? ' · filtered' : '') : 'Take piles';
+		var box = document.getElementById(boxId(k));
+		if (box) box.disabled = busy();
 		// BOTH buttons go dead while either runs. One loop at a time: they
 		// share the queue, the counters and the totals line, and two at once
 		// would interleave into nonsense.
+		go.title = goLabel(k);
 		go.disabled = busy() || (k === 'pile' && editing);
 	});
 	var sel = document.getElementById(ELEM_ID);
@@ -537,8 +671,17 @@ async function shopRequest(op, fields) {
 }
 
 function showShop(data) {
-	shopLog.textContent = (data.message ? data.message + ' · ' : '')
-		+ (data.charged < 0 ? 'Check _crimbo26MallSpent' : data.charged + ' Meat counted today');
+	var policy = document.getElementById('ehlpolicy');
+	if (policy) {
+		policy.textContent = [data.casts ? 'Buffs on' : 'Buffs off',
+			data.enabled ? 'Mall on · ' + number(data.perpile) + ' Meat/pile' : 'Mall off',
+			data.skip ? 'Skip blocked' : 'Stop if blocked'].join('  ·  ');
+		policy.classList.toggle('ehlarmed', data.enabled === true);
+	}
+	var charge = data.charged < 0 ? 'Check _crimbo26MallSpent'
+		: data.enabled || data.charged ? 'Mall today · ' + number(data.charged)
+			+ (data.enabled ? ' of ' + number(data.daily) : '') + ' Meat counted' : '';
+	shopLog.textContent = [data.message, charge].filter(Boolean).join(' · ');
 }
 
 function readControls() {
@@ -551,7 +694,7 @@ function readControls() {
 }
 
 async function syncShop(op) {
-	if (busy()) return;
+	if (op !== 'load' && busy()) return;
 	saving = true;
 	drawStatus();
 	try {
@@ -610,13 +753,21 @@ function addShop(b) {
 	row.appendChild(saveButton);
 	shopLog = document.createElement('span');
 	shopLog.setAttribute('role', 'status');
-	row.appendChild(shopLog);
+	shopLog.className = 'ehlshoplog';
 	row.addEventListener('input', function () {
 		editing = true;
 		shopLog.textContent = 'Save settings before taking piles.';
 		drawStatus();
 	});
-	b.parentNode.insertBefore(row, b.nextSibling);
+	var details = node(b, 'details', 'ehlsettings');
+	var summary = node(details, 'summary');
+	node(summary, 'strong', '', 'Resistance & spending');
+	node(summary, 'span', 'ehlpolicy').id = 'ehlpolicy';
+	details.appendChild(row);
+	details.addEventListener('toggle', function () {
+		if (editing) details.open = true;
+	});
+	b.appendChild(shopLog);
 	syncShop('load');
 }
 
@@ -648,11 +799,12 @@ async function pileSnapshot(e) {
 	return data;
 }
 
-function countPoint(cost) {
+async function countPoint(cost) {
 	spent += cost;
 	took++;
 	gone = 0;
 	drawStatus();
+	await syncYield('add', cost);
 	if (running) timer = setTimeout(step, PAUSE_MS);
 }
 
@@ -668,24 +820,17 @@ async function settledPile(e, before, cost, text) {
 	}
 	if (gained > 0) {
 		got[after.gem] = (got[after.gem] || 0) + gained;
-		countPoint(cost);
+		await countPoint(cost);
 		return true;
 	}
 	// Accept an explicit matching reward even if local inventory lags.
-	var reward = /You\s+acquire\s+(?:an item:\s*)?(?:([\d,]+)\s+)?Hell\s+(ruby|rubies|sapphires?|emeralds?|hematites?|amethysts?)\b(?:\s*\(([\d,]+)\))?/i.exec(text);
-	if (reward) {
-		var gem = 'hell ' + reward[2].toLowerCase().replace(/rubies$/, 'ruby').replace(/s$/, '');
-		if (gem === before.gem.toLowerCase()) {
-			var n = Number((reward[1] || reward[3] || '1').replace(/,/g, ''));
-			if (Number.isSafeInteger(n) && n > 0) {
-				got[before.gem] = (got[before.gem] || 0) + n;
-				countPoint(cost);
-				return true;
-			}
-		}
+	if (collect(text, before.gem)) {
+		await countPoint(cost);
+		return true;
 	}
 	if (used > 0 || acquired(text)) {
 		spent += Math.max(0, used);
+		if (used > 0) await syncYield('add', used);
 		stop('unconfirmed ' + before.gem + ' pickup at ' + e.xy + ' — check the gCLI before continuing');
 		return true;
 	}
@@ -742,7 +887,7 @@ async function blockedPile(doc, e, gate, before, cost) {
 
 // ---------------------------------------------------------------- the loop
 
-function busy() { return !!running || pendingPoint || maximizing || saving; }
+function busy() { return !!running || pendingPoint || maximizing || saving || loadingStats; }
 
 function stop(why) {
 	running = null;
@@ -759,9 +904,12 @@ function stop(why) {
 // A refill adds newly dug rooms. Changing the element releases unvisited
 // piles, and maximizing makes skipped piles eligible again. Neither operation
 // releases a pile that was already collected.
-function start(k) {
+async function start(k) {
 	if (busy() || (k === 'pile' && editing)) return;
 	skipped = 0;
+	got = {};
+	savedWave = {};
+	waveKey = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 	retried = null;
 	var job = JOBS[k];
 	var all = refill(job);
@@ -776,10 +924,14 @@ function start(k) {
 	spent = 0;
 	took = 0;
 	gone = 0;
-	got = {};
 	where = '';
+	// Pick up rollover and any gains from a different relay tab.
+	loadingStats = true;
 	drawStatus();
-	step();
+	await syncYield('load');
+	loadingStats = false;
+	drawStatus();
+	if (running) step();
 }
 
 async function step() {
@@ -787,7 +939,7 @@ async function step() {
 	if (!job) return;
 
 	if (spent >= want) {
-		return stop('did the ' + want + ' ' + plural(want, job.unit) + ' asked for');
+		return stop('');
 	}
 	if (gone >= MAX_GONE[job.name]) {
 		return stop(MAX_GONE[job.name] + ' ' + plural(2, job.name) + ' in a row gave '
@@ -857,7 +1009,7 @@ async function step() {
 			return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — ' + firstWords(text));
 		}
 		collect(text);
-		countPoint(cost);
+		await countPoint(cost);
 	} catch (err) {
 		stop('stopped on an error: ' + (err && err.message ? err.message : err));
 	} finally {
@@ -889,7 +1041,7 @@ function bar() {
 		after = clear && clear.parentNode;
 	}
 	if (!after || !after.parentNode) return null;
-	b = document.createElement('p');
+	b = document.createElement('div');
 	b.id = BAR_ID;
 	after.parentNode.insertBefore(b, after.nextSibling);
 	return b;
@@ -911,7 +1063,7 @@ function addJob(b, k) {
 	box.min = '1';
 	box.max = String(job.max);
 	box.value = String(turns[k]);
-	box.style.width = '4em';
+	box.setAttribute('aria-label', (k === 'vein' ? 'Vein' : 'Pile') + ' adventures');
 	box.addEventListener('change', function () {
 		turns[k] = clamp(k, +box.value);
 		box.value = String(turns[k]);
@@ -919,7 +1071,7 @@ function addJob(b, k) {
 		drawStatus();
 	});
 	label.appendChild(box);
-	label.appendChild(document.createTextNode(' ' + plural(turns[k], job.unit)));
+	label.appendChild(document.createTextNode(' adv'));
 	b.appendChild(label);
 
 	var go = document.createElement('button');
@@ -940,6 +1092,7 @@ function addJob(b, k) {
 function addElements(b) {
 	var sel = document.createElement('select');
 	sel.id = ELEM_ID;
+	sel.setAttribute('aria-label', 'Pile element');
 	sel.title = 'Take only piles of one element, or Any for all of them';
 	sel.addEventListener('change', function () {
 		// Refill marks even unvisited piles as tried. Release only those
@@ -1038,10 +1191,15 @@ function build() {
 	var b = bar();
 	if (!b || document.getElementById(goId('vein'))) return;
 
-	addJob(b, 'vein');
-	addJob(b, 'pile');
-	addElements(b);
-	addResistance(b);
+	addYield(b);
+	var actions = node(b, 'div', 'ehlactions');
+	var piles = node(actions, 'div', 'ehlpiles');
+	addElements(piles);
+	addJob(piles, 'pile');
+	var veins = node(actions, 'div', 'ehlveins');
+	addJob(veins, 'vein');
+	addResistance(actions);
+	var status = node(b, 'div', 'ehlprogress');
 
 	var halt = document.createElement('button');
 	halt.id = STOP_ID;
@@ -1050,12 +1208,13 @@ function build() {
 	halt.style.display = 'none';
 	halt.title = 'Finish the one in hand and do no more';
 	halt.addEventListener('click', function () { stop('stopped by hand'); });
-	b.appendChild(halt);
+	status.appendChild(halt);
 
 	var log = document.createElement('span');
 	log.id = LOG_ID;
 	log.className = 'c26status';
-	b.appendChild(log);
+	log.setAttribute('role', 'status');
+	status.appendChild(log);
 
 	// WHAT CAME OUT, on a line of its own. It is the answer rather than a
 	// control, it grows as the run goes on, and it is the part worth reading
@@ -1063,7 +1222,7 @@ function build() {
 	var gotEl = document.createElement('p');
 	gotEl.id = GOT_ID;
 	gotEl.className = 'c26status';
-	b.parentNode.insertBefore(gotEl, b.nextSibling);
+	status.appendChild(gotEl);
 	addShop(b);
 
 	// The rooms arrive from a fetch that is normally still out at this point,

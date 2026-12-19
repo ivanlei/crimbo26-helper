@@ -19,7 +19,9 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 				i, t: 'A ' + title, xy: i ? '1, 0' : spooky ? '325, 598' : '315, -617',
 				h: 'pile' + (i ? 1 : 2)
 			}));
-			window.c26acc = () => ({ poi: { [title]: points } });
+			const vein = { i: 20, t: 'Diamond', xy: '5, 5', h: 'vein' };
+			window.c26acc = () => ({ poi: { [title]: points, 'Gem Vein': [vein] } });
+			const day = { day: 555, adv: 0, diamond: 0, ruby: 0, sapphire: 0, emerald: 0, hematite: 0, amethyst: 0 };
 			const timeout = window.setTimeout;
 			window.setTimeout = (fn, ms) => timeout(fn, ms === 900 ? 10 : ms);
 			const room = '<b>A ' + title + '</b>You find a pile of ' +
@@ -31,8 +33,19 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			const blocked = room + '<input type="button" disable="" value="Pick them Up (1)">' +
 				'(requires <b>51</b> ' + kind.toLowerCase() + ' resistance)';
 			let boosted = false, current, quantity = 239, used = 0;
-			function gain() { quantity += 102; used++; }
+			function gain() {
+				quantity += scenario === 'spookyWave' ? [102, 64, 78, 74, 76, 78, 78, 60, 60, 60][used] : 102;
+				used++;
+			}
 			window.fetch = async (url, init) => {
+				if (url === '/crimbo26_stats.ash') {
+					const fields = Object.fromEntries(init.body);
+					if (fields.op === 'add') {
+						if (scenario === 'spookyStatsFail') return new Response('', { status: 500 });
+						for (const key in day) if (key !== 'day') day[key] += Number(fields[key]);
+					}
+					return Response.json(day);
+				}
 				if (url === '/crimbo26_shop.ash') {
 					const fields = Object.fromEntries(init.body);
 					if (fields.op === 'snapshot') {
@@ -58,6 +71,8 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('Left');
 				}
 				if (url === 'choice.php') {
+					if (current === 'vein') return new Response('You acquire Hell diamond (7)' +
+						'You acquire 3 Hell rubies You acquire an item: rock');
 					if (spooky) {
 						if (scenario === 'spookyTurnOnly') used++;
 						else if (scenario !== 'spookyLate' && scenario !== 'spookyText') gain();
@@ -71,6 +86,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('You acquire an item: Hell emerald');
 				}
 				current = url;
+				if (url === 'vein') return new Response(button.replace('Pick them Up (1)', 'Mine the Vein (2 Adventures)'));
 				if (scenario === 'spookyAuto' && boosted) gain();
 				if (scenario === 'other') return new Response('<input name="whichchoice" value="999">');
 				if (url === 'pile1' || (boosted && scenario !== 'repeat') ||
@@ -82,6 +98,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 		const ready = () => page.waitForFunction(() => !document.querySelector('#ehlminepilego').disabled);
 		await ready();
 		if (scenario === 'refusal') {
+			await page.click('.ehlsettings summary');
 			await page.check('#ehlshopenabled');
 			await page.fill('#ehlshopperpile', '1000');
 			await page.fill('#ehlshopdaily', '2000');
@@ -93,7 +110,20 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 		await page.fill('#ehlminepilen', String(turns));
 		await page.click('#ehlminepilego');
 		await ready();
-		return { calls: await page.evaluate(() => window.calls),
+		const metrics = () => page.evaluate(() =>
+			['ehlwavetotal', 'ehlwaveadv', 'ehlwaveavg', 'ehldaytotal', 'ehldayadv', 'ehldayavg']
+				.map(id => document.getElementById(id).textContent));
+		if (scenario === 'spookyWave') {
+			assert.deepEqual(await metrics(), ['730', '10', '73.00', '730', '10', '73.00']);
+			await page.fill('#ehlmineveinn', '2');
+			await page.click('#ehlmineveingo');
+			await ready();
+			assert.equal(await page.textContent('#ehldayhematite'), '730');
+			assert.equal(await page.textContent('#ehlwavehematite'), '0');
+			assert.equal(await page.textContent('#ehlwaveruby'), '3');
+			assert.equal(await page.textContent('#ehldaydiamond'), '7');
+		}
+		return { calls: await page.evaluate(() => window.calls), metrics: await metrics(),
 			got: await page.textContent('#ehlminegot'), log: await page.textContent('#ehlminelog') };
 	} finally {
 		await page.close();
@@ -114,7 +144,7 @@ async function main() {
 		}
 		const refused = await run(browser, 'refusal');
 		assert.deepEqual(refused.calls, ['pile2', pick, leave, ['boost', 'stench', '0'], 'pile2', pick]);
-		assert.match(refused.log, /did the 1 turn/);
+		assert.match(refused.log, /Wave complete · 1 of 1 adv/);
 		assert.deepEqual((await run(browser, 'repeat', paid)).calls,
 			['pile2', leave, boost, 'pile2', leave, 'pile1', pick]);
 		assert.deepEqual((await run(browser, 'budget', paid)).calls, ['pile2', leave, boost, 'pile1', pick]);
@@ -128,17 +158,25 @@ async function main() {
 			const extra = scenario === 'spookyAuto' ? [] : scenario === 'spookyLate' ? [pick, leave] : [pick];
 			assert.deepEqual(result.calls, retry.concat(extra), scenario);
 			assert.equal(result.got, '1 taken: Hell hematite 102', scenario);
-			assert.match(result.log, /did the 1 turn/, scenario);
+			assert.match(result.log, /Wave complete · 1 of 1 adv/, scenario);
 		}
 		const full = await run(browser, 'spookyStale', spookyPrefs, 10);
 		assert.equal(full.calls.filter(c => c === pick).length, 10);
 		assert.equal(full.calls.filter(Array.isArray).length, 1);
-		assert.match(full.log, /did the 10 turns/);
+		assert.match(full.log, /Wave complete · 10 of 10 adv/);
 		assert.equal(full.got, '10 taken: Hell hematite ' + (1020).toLocaleString());
 		const uncertain = await run(browser, 'spookyTurnOnly', paid, 10);
 		assert.deepEqual(uncertain.calls, retry.concat(pick));
 		assert.match(uncertain.log, /1 of 10.*unconfirmed/);
 		assert.equal(uncertain.got, '');
+		assert.deepEqual(uncertain.metrics, ['0', '1', '0.00', '0', '1', '0.00']);
+		assert.deepEqual((await run(browser, 'blocked')).metrics, ['0', '0', '—', '0', '0', '—']);
+		assert.deepEqual((await run(browser, 'spookyWave', spookyPrefs, 10)).metrics,
+			['10', '2', '5.00', '740', '12', '61.67']);
+		const offline = await run(browser, 'spookyStatsFail', spookyPrefs);
+		assert.deepEqual(offline.calls, retry.concat(pick));
+		assert.deepEqual(offline.metrics, ['102', '1', '102.00', '—', '—', '—']);
+		console.log('PASS wave reset, weighted daily yield, multi-gem vein, skipped and unconfirmed turns, stats failure');
 		console.log('PASS repeated forms, auto-pickup, late gains, single accounting and ten-turn limit');
 		console.log('PASS pile checks, preferences, single retry, skip and error handling');
 	} finally {

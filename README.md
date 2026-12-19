@@ -7,9 +7,12 @@ A [KoLmafia](https://github.com/kolmafia/kolmafia) relay override for Crimbo
   whose name matches your own.
 - **Equip resistance gear** for one element or all five with KoLmafia's Maximizer.
 - **Mine Gem Veins or take Gem Piles** for a given number of turns.
+- **Track gem yield** for this wave and the current KoL day.
 
 Map Mode is unchanged. Optional pile recovery can cast buffs, buy and use
 player mall potions within your limits, or skip a blocked pile.
+
+![Example relay showing wave and daily gem totals, adventure counts and yield](docs/relay-preview.png)
 
 ## Installing
 
@@ -26,19 +29,44 @@ git update sticky-ricky-01-crimbo26-helper
 ```
 
 Reload the labyrinth page after installing or updating. For a manual
-installation, copy all seven files into KoLmafia's `relay/` folder.
+installation, copy all eight files into KoLmafia's `relay/` folder.
 
 ```
 relay/crimbo26.ash
 relay/crimbo26_res.ash
 relay/crimbo26_shop.ash
+relay/crimbo26_stats.ash
 relay/crimbo26_dist.js
 relay/crimbo26_dist.css
 relay/crimbo26_mine.js
 relay/crimbo26_mine.css
 ```
 
-All three ASH files are self-contained. Nothing goes in `scripts/`.
+All four ASH files are self-contained. Nothing goes in `scripts/`.
+
+## Reading gem totals
+
+**This wave** resets each time you click **Take piles** or **Mine veins**.
+**Today** combines all six gem types across waves for the current character.
+Each gem shows its wave count followed by its daily count.
+
+Both panels show gems, adventures spent and gems per adventure. The daily
+rate divides total gems by total gathering adventures. For example, 730 gems
+in 10 adventures and 10 more in 2 adventures give 740 ÷ 12 = 61.67 gems/adv.
+Skipped piles cost nothing. A confirmed spent adventure counts even if its
+reward is uncertain. With no adventures spent the rate shows a dash.
+
+KoLmafia saves each result locally in `_crimbo26GemYield` through page reloads
+until rollover. On first use each day the helper looks for recognizable pile
+and vein encounters with gem rewards in today's session log. It counts one
+adventure per matching logged encounter. Missing or differently formatted
+entries can leave this starting total incomplete. After that, only runs
+through the helper update the totals. If the daily counter is unavailable,
+the wave still counts locally and the helper never repeats a pickup to fix
+the counter.
+
+The layout uses the palette and typography tools from `es-3581100/math-by-design`.
+The panel uses local fonts and inline gem icons without external requests.
 
 ## Equipping elemental resistance
 
@@ -49,12 +77,12 @@ can leave some elements with little protection.
 
 The button changes equipment immediately and shows all five resistance
 levels. **Your new gear stays equipped.** Changing the menu alone leaves
-your gear alone. Click **Take** separately when you are ready to spend turns.
+your gear alone. Click **Take piles** separately when you are ready to spend turns.
 If a pile was skipped for missing protection, you can retry it after maximizing.
 
 ## Handling blocked piles
 
-Under **When a pile needs more resistance**, choose the actions you want and
+Under **Resistance & spending**, choose the actions you want and
 click **Save**. All three checkboxes start off. Settings belong to the current
 KoLmafia character and apply to subsequent pile runs. Mining veins never
 triggers this feature.
@@ -146,11 +174,10 @@ near piles are the ones everybody else is standing next to.
 **The Filter box picks which veins get mined.** Whatever you type into the
 page's own Filter box narrows the veins the button works down, and not just the
 ones it draws -- so to mine one kind of vein, type the words its rows start
-with and press Mine. The button says which while a filter is on ("Mine 20 turns
-of veins matching “diamond”"), and a filter nothing matches refuses
-rather than quietly mining something else. The box takes text or a regular
-expression, exactly as the list does, because it is the list's own matcher
-doing the work.
+with and press **Mine veins**. The button reads **Mine veins · filtered**
+while a filter is active. Hover over it to see the filter text. If no veins
+match, the helper stops. The box accepts text or a regular expression using
+the page's own matcher.
 
 The piles ignore the box: the element menu beside the buttons already chooses
 which piles, off each pile's own title rather than off its row.
@@ -203,12 +230,14 @@ python3 .github/check.py
 ```
 
 Parses every JavaScript file, checks for the page assets and the resistance
-relay scripts, and checks for unexpected external references. Needs
+and statistics relay scripts, and checks for unexpected external references. Needs
 `node` on the path.
 
 For the optional browser regression test, install Playwright and its Chromium
 browser and run `node .github/piles.cjs` from the repository root. The test
-uses simulated relay responses and requires no game account.
+uses simulated relay responses and requires no game account. It covers
+pickups, resistance recovery, wave resets, weighted daily averages and
+statistic failures.
 
 ## Licence
 
