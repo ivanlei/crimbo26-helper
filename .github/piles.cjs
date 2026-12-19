@@ -6,7 +6,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 	const page = await browser.newPage();
 	try {
 		page.setDefaultTimeout(3000);
-		await page.setContent('<div id="acc"><input id="accfilter"><p id="ehlbar"></p></div>');
+		await page.setContent('<div id="acc"><input id="accfilter"><p id="ehlbar"><button id="ehlrefresh">Refresh</button></p></div>');
 		await page.evaluate(({ scenario, overrides }) => {
 			const prefs = { casts: false, enabled: false, skip: false, daily: 0,
 				perpile: 0, fallback: 0, charged: 0, ...overrides };
@@ -24,7 +24,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 				{ i: 22, t: 'Ruby', xy: '7, 7', h: 'vein3' }];
 			if (scenario.startsWith('vein')) {
 				veins.length = 0;
-				const n = scenario === 'veinLong' ? 74 : 5;
+				const n = scenario === 'veinLong' ? 74 : scenario === 'veinSyncMixed' ? 28 : 5;
 				for (let i = 0; i < n; i++) veins.push({ i: 50 + i, t: 'A Gem Vein', xy: i + ', 2', h: 'vein' + i });
 			}
 			window.c26acc = () => ({ poi: { [title]: points, 'Gem Vein': veins } });
@@ -32,7 +32,10 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			if (scenario === 'veinFive') Object.assign(day, { adv: 373, ruby: 4608, sapphire: 1346,
 				emerald: 9860, hematite: 4794, amethyst: 5424 });
 			const stock = { diamond: 320, ruby: 13, sapphire: 24, emerald: 8, hematite: 4794, amethyst: 42 };
-			let late = false;
+			let late = false, lastTag = '', adds = 0;
+			window.online = false;
+			window.statActions = [];
+			if (scenario.startsWith('veinSync')) Object.assign(day, { adv: 378, hematite: 4817 });
 			const mine = button => button.replace('Pick them Up (1)', 'Mine the Vein (1 Adventure)');
 			const timeout = window.setTimeout;
 			window.setTimeout = (fn, ms) => timeout(fn, ms === 900 ? 10 : ms);
@@ -57,9 +60,18 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 						if (late) { stock.diamond += 5; late = false; }
 						return Response.json(snap);
 					}
+					window.statActions.push(fields.op);
 					if (fields.op === 'add') {
-						if (scenario === 'spookyStatsFail') return new Response('', { status: 500 });
-						for (const key in day) if (key !== 'day') day[key] += Number(fields[key]);
+						adds++;
+						if (scenario === 'spookyStatsFail' || (['veinSyncRefresh', 'veinSyncMixed'].includes(scenario) && !window.online)) {
+							return new Response('', { status: 500 });
+						}
+						if (scenario === 'veinSyncRejected' && adds === 1) return Response.json({});
+						if (lastTag !== fields.tag) {
+							for (const key in day) if (key !== 'day') day[key] += Number(fields[key]);
+							lastTag = fields.tag;
+						}
+						if (scenario === 'veinSyncLost' && adds === 1) throw new Error('Response lost after save');
 					}
 					return Response.json(day);
 				}
@@ -91,6 +103,11 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					if (scenario.startsWith('vein')) {
 						if (scenario === 'veinEmpty') return new Response(mine(button));
 						used++;
+						if (scenario === 'veinSyncMixed') {
+							if (used <= 9) stock.sapphire += 92;
+							else stock.amethyst += used === 28 ? 78 : 82;
+							return new Response('Back to the labyrinth');
+						}
 						if (scenario === 'veinFive') {
 							stock.hematite += [6, 4, 5, 3, 5][used - 1];
 							return new Response('You acquire <span>some gems</span>');
@@ -174,6 +191,25 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 		const metrics = () => page.evaluate(() =>
 			['ehlwavetotal', 'ehlwaveadv', 'ehlwaveavg', 'ehldaytotal', 'ehldayadv', 'ehldayavg']
 				.map(id => document.getElementById(id).textContent));
+		if (scenario === 'veinSyncMixed') {
+			const wave = ['2,382', '28', '85.07', '7,199', '406', '17.73'];
+			assert.deepEqual(await metrics(), wave);
+			assert.match(await page.textContent('#ehlsync'), /pending/i);
+			await page.evaluate(() => { window.online = true; });
+			await page.click('#ehlrefresh');
+			await page.waitForFunction(() => !document.querySelector('#ehlsync').textContent);
+			assert.deepEqual(await metrics(), wave);
+			assert.equal(await page.textContent('#ehldaysapphire'), '828');
+			assert.equal(await page.textContent('#ehldayamethyst'), '1,554');
+		}
+		if (scenario === 'veinSyncRefresh') {
+			assert.deepEqual(await metrics(), ['12', '2', '6.00', '4,829', '380', '12.71']);
+			assert.match(await page.textContent('#ehlsync'), /pending/i);
+			await page.evaluate(() => { window.online = true; });
+			await page.click('#ehlrefresh');
+			await page.waitForFunction(() => !document.querySelector('#ehlsync').textContent);
+			assert.equal(await page.evaluate(() => window.statActions.filter(op => op === 'load').length), 3);
+		}
 		if (scenario === 'spookyWave') {
 			assert.deepEqual(await metrics(), ['730', '10', '73.00', '730', '10', '73.00']);
 			await page.fill('#ehlmineveinn', '2');
@@ -195,6 +231,14 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 async function main() {
 	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 	try {
+		for (const scenario of ['veinSyncRefresh', 'veinSyncLost', 'veinSyncRejected']) {
+			const result = await run(browser, scenario, {}, 2);
+			assert.deepEqual(result.metrics, ['12', '2', '6.00', '4,829', '380', '12.71'], scenario);
+			assert.deepEqual(result.calls, ['vein0', 'choice.php', 'vein1', 'choice.php'], scenario);
+		}
+		const mixed = await run(browser, 'veinSyncMixed', {}, 28);
+		assert.equal(mixed.calls.filter(c => c === 'choice.php').length, 28);
+		console.log('PASS daily recovery after a failed save, dropped acknowledgment and manual Refresh');
 		const five = await run(browser, 'veinFive', {}, 5);
 		assert.deepEqual(five.metrics, ['23', '5', '4.60', '26,055', '378', '68.93']);
 		assert.equal(five.hematite, '4,817');
@@ -262,7 +306,7 @@ async function main() {
 			['10', '2', '5.00', '740', '12', '61.67']);
 		const offline = await run(browser, 'spookyStatsFail', spookyPrefs);
 		assert.deepEqual(offline.calls, retry.concat(pick));
-		assert.deepEqual(offline.metrics, ['102', '1', '102.00', '—', '—', '—']);
+		assert.deepEqual(offline.metrics, ['102', '1', '102.00', '102', '1', '102.00']);
 		console.log('PASS wave reset, weighted daily yield, multi-gem vein, skipped and unconfirmed turns, stats failure');
 		console.log('PASS repeated forms, auto-pickup, late gains, single accounting and ten-turn limit');
 		console.log('PASS pile checks, preferences, single retry, skip and error handling');

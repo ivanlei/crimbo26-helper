@@ -63,7 +63,14 @@ adventure per matching logged encounter. Missing or differently formatted
 entries can leave this starting total incomplete. After that, only runs
 through the helper update the totals.
 
-On the first reload after upgrading from text-only vein tracking, the helper
+If Mafia misses a save or its reply, **Today** includes the pending pickups
+and shows a warning. The helper retries the stats automatically. **Refresh**
+also reloads the counters and retries outstanding saves, even mid-wave.
+Retries never submit a game choice or buy anything. When browser session
+storage is available, pending receipts survive a reload in the same tab.
+Keep that tab open until the warning clears.
+
+On the first reload after upgrading, the helper
 checks today's log once. It restores rewards followed by a recorded turn
 with unchanged gem counts. Without those preference messages, the logged
 totals serve as a lower bound. The repair preserves existing gains and

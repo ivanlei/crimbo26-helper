@@ -71,29 +71,45 @@ void main() {
 		return;
 	}
 	string key = "_crimbo26GemYield";
-	string day = rollover().to_string();
+	int reset = rollover();
+	if (reset <= 0) {
+		write("{}");
+		return;
+	}
+	string day = reset.to_string();
 	string raw = get_property(key);
 	string [int] parts = split_string(raw, ":");
 	int [string] totals;
 	foreach i, gem in gem_keys totals[gem] = 0;
 	totals["adv"] = 0;
 	string previous = "-";
+	// Keep a single day key if a status refresh shifts the rollover estimate
+	// by a few seconds. A real new day's timestamp advances by about 24 hours.
+	int shift = parts[0].to_int() - reset;
+	if (raw != "" && shift >= -60 && shift <= 60) day = parts[0];
 	boolean fresh = raw == "" || parts[0] != day;
+	boolean seeded = fresh || (op == "load" && (count(parts) == 9 || parts[9] == "2"));
 	if (fresh) {
 		seed_day(totals, session_logs(1)[0], day, false);
 	} else {
-		if (count(parts) != 9 && !(count(parts) == 10 && parts[9] == "2")) {
+		if (count(parts) != 9 && !(count(parts) == 10 && (parts[9] == "2" || parts[9] == "3"))) {
 			write("{}");
 			return;
 		}
 		foreach i, gem in gem_keys totals[gem] = parts[i+1].to_int();
 		totals["adv"] = parts[7].to_int();
 		previous = parts[8];
-		if (count(parts) == 9 && op == "load") seed_day(totals, session_logs(1)[0], day, true);
+		// Old builds could stop saving in the middle of a wave. Reconcile once
+		// on upgrade, using the log as a floor, never adding the whole day.
+		if (seeded) seed_day(totals, session_logs(1)[0], day, count(parts) == 9);
 	}
 	if (op == "add") {
 		string tag = form_field("tag");
-		if (fresh || form_field("day") != day || !create_matcher("^[a-z0-9-]{1,60}$", tag).find()
+		if (fresh || form_field("day") != day) {
+			write("{\"error\":\"rollover\"}");
+			return;
+		}
+		if (!create_matcher("^[a-z0-9-]{1,60}$", tag).find()
 				|| !create_matcher("^[1-9][0-9]{0,2}$", form_field("adv")).find()) {
 			write("{}");
 			return;
@@ -118,8 +134,11 @@ void main() {
 	foreach i, gem in gem_keys {
 		packed += ":" + totals[gem];
 	}
-	packed += ":" + totals["adv"] + ":" + previous + ":2";
+	packed += ":" + totals["adv"] + ":" + previous + ":3";
 	if (packed != raw) set_property(key, packed);
-	totals["day"] = rollover();
+	totals["day"] = day.to_int();
+	totals["player"] = my_id().to_int();
+	if (seeded) totals["seeded"] = 1;
+	if (op == "load" && previous != "-" && form_field("check") == previous) totals["ack"] = 1;
 	write(to_json(totals));
 }

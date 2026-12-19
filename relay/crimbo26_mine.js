@@ -430,7 +430,9 @@ function refill(job) {
 // each completed action. A page reload reads the character's current KoL day.
 var GEMS = ['diamond', 'ruby', 'sapphire', 'emerald', 'hematite', 'amethyst'];
 var daily = null, loadingStats = false, savedWave = {};
-var waveKey = '', statsError = false;
+var waveKey = '', statsError = '', pendingYield = [];
+var statsChain = Promise.resolve(), retryTimer = 0, retries = 0;
+var counters = GEMS.concat(['adv']);
 
 function gemCounts() {
 	var counts = {};
@@ -451,6 +453,11 @@ function average(total, adv) {
 
 function displayYield() {
 	var wave = gemCounts();
+	// Keep confirmed totals visible while pending receipts wait for Mafia.
+	var today = daily && Object.assign({}, daily);
+	if (today) pendingYield.forEach(function (entry) {
+		counters.forEach(function (key) { today[key] += entry[key]; });
+	});
 	function put(id, value) {
 		var el = document.getElementById(id);
 		if (el && el.textContent !== value) el.textContent = value;
@@ -462,12 +469,13 @@ function displayYield() {
 		put(scope + 'avg', counts ? average(total, adv) : '—');
 	}
 	metric('ehlwave', wave, spent);
-	metric('ehlday', daily, daily && daily.adv);
+	metric('ehlday', today, today && today.adv);
 	GEMS.forEach(function (key) {
 		put('ehlwave' + key, number(wave[key]));
-		put('ehlday' + key, daily ? number(daily[key]) : '—');
+		put('ehlday' + key, today ? number(today[key]) : '—');
 	});
-	put('ehlsync', statsError ? 'Daily totals unavailable. Reload to reconnect.' : '');
+	var warning = pendingYield.length ? 'Today includes pending pickups. ' : '';
+	put('ehlsync', statsError ? warning + statsError + ' Press Refresh to retry.' : '');
 }
 
 async function statsRequest(fields) {
@@ -479,29 +487,110 @@ async function statsRequest(fields) {
 	return response.json();
 }
 
-async function syncYield(op, cost) {
-	var counts = gemCounts(), fields = { op: op, pwd: window.ehlResPwd };
-	if (op === 'add') {
-		if (!daily) return;
-		fields.day = daily.day;
-		fields.tag = waveKey + '-' + spent;
-		fields.adv = cost;
-		GEMS.forEach(function (key) { fields[key] = counts[key] - (savedWave[key] || 0); });
-	}
+// Keep only counters and receipt IDs in this tab, never the login hash.
+function pendingKey() {
+	return daily && daily.player ? 'crimbo26.pending.' + daily.player : '';
+}
+
+function savePending() {
+	var key = pendingKey();
+	if (!key) return;
 	try {
-		var data = await statsRequest(fields);
-		if (!GEMS.concat(['adv', 'day']).every(function (k) {
-			return Number.isSafeInteger(data[k]) && data[k] >= 0;
-		})) throw new Error('Invalid daily totals');
-		daily = data;
-		savedWave = counts;
-		statsError = false;
+		if (pendingYield.length) sessionStorage.setItem(key, JSON.stringify(pendingYield));
+		else sessionStorage.removeItem(key);
+	} catch (err) { /* Private browsing can disable storage. Keep the in-memory queue. */ }
+}
+
+function validCounts(data) {
+	return data && counters.every(function (k) {
+		return Number.isSafeInteger(data[k]) && data[k] >= 0;
+	});
+}
+
+function restorePending() {
+	var key = pendingKey();
+	if (!key) return;
+	try {
+		var entries = JSON.parse(sessionStorage.getItem(key) || '[]');
+		if (Array.isArray(entries)) pendingYield = entries.filter(function (e) {
+			return validCounts(e) && e.op === 'add' && e.day === daily.day && e.adv > 0 &&
+				e.adv <= 999 && /^[a-z0-9-]{1,60}$/.test(e.tag);
+		}).concat(pendingYield);
+	} catch (err) { /* Storage is optional. */ }
+}
+
+async function readDaily(fields) {
+	var data = await statsRequest(Object.assign({}, fields, { pwd: window.ehlResPwd }));
+	if (data && data.error === 'rollover') return null;
+	if (!validCounts(data) || !Number.isSafeInteger(data.day) || data.day <= 0) {
+		throw new Error('Invalid daily totals');
+	}
+	return data;
+}
+
+async function loadDaily() {
+	var data = await readDaily({ op: 'load', check: pendingYield.length ? pendingYield[0].tag : '' });
+	if (!data) throw new Error('Missing daily totals');
+	var first = !daily;
+	// A new day's seed may already include pickups from the session log.
+	if (data.seeded || (daily && (daily.day !== data.day || daily.player !== data.player))) {
+		pendingYield = [];
+		savePending();
+	} else if (data.ack) {
+		// Mafia saved the last pickup, but its response never arrived.
+		pendingYield.shift();
+	}
+	daily = data;
+	if (first && !data.seeded) restorePending();
+	pendingYield.forEach(function (item) { item.day = data.day; });
+	savePending();
+}
+
+async function updateDaily(op, entry) {
+	clearTimeout(retryTimer);
+	try {
+		if (entry) {
+			if (daily) entry.day = daily.day;
+			pendingYield.push(entry);
+			savePending();
+		}
+		if (!daily || op === 'load') await loadDaily();
+		// A lost response must retry the same tag before sending a later tag.
+		// Only the local stats script is retried, never the choice or a purchase.
+		while (pendingYield.length) {
+			var result = await readDaily(pendingYield[0]);
+			if (!result) {
+				await loadDaily();
+				if (pendingYield.length) throw new Error('Rollover not confirmed');
+				break;
+			}
+			daily = result;
+			pendingYield.shift();
+			savePending();
+		}
+		statsError = '';
+		retries = 0;
 	} catch (err) {
-		// A statistics failure must never replay a pickup or a purchase.
-		daily = null;
-		statsError = true;
+		statsError = daily ? 'Daily sync interrupted.' : 'Daily totals unavailable.';
+		if (err.message === 'Invalid daily totals') statsError += ' Mafia returned invalid counters.';
+		if (retries < 2) retryTimer = setTimeout(function () {
+			syncYield('retry');
+		}, 1000 * ++retries);
 	}
 	displayYield();
+}
+
+function syncYield(op, cost) {
+	var entry = null;
+	if (op === 'add') {
+		var counts = gemCounts();
+		entry = { op: 'add', tag: waveKey + '-' + spent, adv: cost };
+		GEMS.forEach(function (key) { entry[key] = counts[key] - (savedWave[key] || 0); });
+		savedWave = counts;
+	}
+	// Refresh can arrive in the middle of a pickup. Serialize reads and writes.
+	statsChain = statsChain.then(function () { return updateDaily(op, entry); });
+	return statsChain;
 }
 
 function node(parent, tag, cls, text) {
@@ -1243,6 +1332,9 @@ function build() {
 	if (!b || document.getElementById(goId('vein'))) return;
 
 	addYield(b);
+	document.addEventListener('click', function (event) {
+		if (event.target.closest('#ehlrefresh')) syncYield('load');
+	});
 	var actions = node(b, 'div', 'ehlactions');
 	var piles = node(actions, 'div', 'ehlpiles');
 	addElements(piles);
