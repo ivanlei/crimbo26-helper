@@ -90,7 +90,12 @@ triggers this feature.
 1. **Cast buffs first** checks the Maximizer for Astral Shell, Elemental
    Saucesphere and Scarysauce. The helper casts only known, useful buffs
    with current MP and a suitable casting tool already in inventory or equipped.
-   You can check this box with buying off.
+   You can check this box with buying off. Scarysauce and Scariersauce count
+   as the same skill. Either active effect prevents a repeat cast. If the
+   level does not rise immediately, the helper refreshes status once. A
+   confirmed effect can extend duration without raising resistance. Only
+   measured resistance counts toward the target. An unconfirmed cast or
+   failed status refresh leaves the pile blocked without buying anything.
 2. **Buy & use potions (player mall only)** needs positive **Meat/pile** and
    **Meat/day** caps. The helper compares combinations of supported potions
    with different inactive effects. It buys only when the full remaining
@@ -239,6 +244,10 @@ browser and run `node .github/piles.cjs` from the repository root. The test
 uses simulated relay responses and requires no game account. It covers
 pickups, resistance recovery, wave resets, weighted daily averages and
 statistic failures.
+
+To test the cast loop on Linux, run
+`python3 .github/casts.py /path/to/KoLmafia` with an executable or jar.
+The test uses a temporary home and simulated casts with KoLmafia's effect data.
 
 ## Licence
 
