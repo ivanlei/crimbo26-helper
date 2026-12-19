@@ -1,39 +1,180 @@
-/* crimbo26.php: the row crimbo26_mine.js puts under the page's filter box.
-
-   SAME SHAPE AS crimbo26_dist.css's own row, and for the same reasons given
-   there -- the spacing lives on the row rather than on each control, and each
-   item is nowrap so a number box keeps its unit word and a button keeps its own
-   sentence, while the row is still free to wrap between items on a narrow
-   window.
-
-   The gap is tighter than that row's 1.25em because this one carries more: two
-   number boxes, two buttons, the element menu and Stop. At 1.25em apiece they
-   wrapped to three lines on a tablet in portrait.
-
-   A file of its own because the script is: the miner can be dropped without
-   leaving rules behind for something that is not on the page any more. It
-   borrows .c26status from the distance stylesheet for its two lines of words,
-   and carries the colour itself so it still reads right if that file goes --
-   the page has no dark mode to follow, and this is the same grey the page gives
-   the coordinates (#acc .xy). */
-
+/* The ledger and controls stay within Accessible Mode. No font downloads. */
 #acc #ehlminebar {
-	margin: 0.3em 0 0.3em;
+	--ink: #19333b;
+	--muted: #49616a;
+	--rule: #cfdddc;
+	--teal: #167467;
+	--figures: "Sometype Mono", "DejaVu Sans Mono", Consolas, monospace;
+	--serif: Aleo, "DejaVu Serif", Georgia, serif;
+	box-sizing: border-box;
+	container-type: inline-size;
+	margin: 6px 0 13px;
+	border: 1px solid #b7cccb;
+	border-radius: 10px;
+	overflow: hidden;
+	background: white;
+	text-align: left;
+	color: var(--ink);
+	font: 14px/1.4 system-ui, sans-serif;
+	font-variant-numeric: tabular-nums;
 }
-#acc #ehlminebar > * {
-	margin-right: 0.9em;
-	white-space: nowrap;
+#acc #ehlminebar * { box-sizing: border-box; }
+#ehlminebar .ehlyield {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	color: white;
+	background: #15353f;
 }
-#acc #ehlminebar > *:last-child { margin-right: 0; }
+#ehlminebar .ehlmetric {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 20px 14px;
+	min-width: 0;
+}
+#ehlminebar .ehlmetric:first-child {
+	background: #1f4750;
+	border-right: 1px solid #52747a;
+}
+#ehlminebar .ehlscope {
+	display: block;
+	color: #d6e9ea;
+	font: 600 15px/1.35 var(--serif);
+	margin-bottom: 3px;
+}
+#ehlminebar .ehltotal strong {
+	font: 700 clamp(24px, 4cqw, 34px)/1.1 var(--figures);
+	letter-spacing: -.06em;
+}
+#ehlminebar .ehlmetric:first-child strong { color: #91f3d6; }
+#ehlminebar .ehlunit { margin-left: 7px; font-size: 13px; color: #d6e9ea; }
+#ehlminebar .ehlrates { display: grid; gap: 4px; }
+#ehlminebar .ehlrates div { display: flex; align-items: baseline; gap: 7px; }
+#ehlminebar .ehlrates b { flex: 1; text-align: right; font: 600 16px/1.18 var(--figures); }
+#ehlminebar .ehlrates span { width: 66px; font-size: 13px; color: #d6e9ea; }
+#ehlminebar .ehlsplit {
+	display: grid;
+	grid-template-columns: auto repeat(6, minmax(0, 1fr));
+	padding: 10px 0;
+	background: #f2f7f6;
+	border-bottom: 1px solid var(--rule);
+}
+#ehlminebar .ehlgem {
+	display: grid;
+	grid-template-columns: auto minmax(0, max-content);
+	justify-content: center;
+	align-items: center;
+	column-gap: 7px;
+	padding: 0 5px;
+	border-left: 1px solid var(--rule);
+}
+#ehlminebar .ehlkey {
+	align-self: center;
+	padding: 0 14px;
+	font-size: 12px;
+	color: var(--muted);
+}
+#ehlminebar .ehlkey b { color: var(--ink); }
+#ehlminebar .ehlgemname { font-size: 12px; font-weight: 600; color: var(--muted); }
+#ehlminebar .ehlgemdata { font: 13px/1.4 var(--figures); color: var(--muted); overflow-wrap: anywhere; }
+#ehlminebar .ehlgemdata b { color: var(--ink); }
+#ehlminebar .ehlslash { color: #617776; }
+#ehlminebar .ehlstone { grid-row: span 2; width: 26px; line-height: 0; }
+#ehlminebar .ehlstone svg { display: block; width: 100%; }
+#ehlminebar .stone0 { color: #228598; }
+#ehlminebar .stone1 { color: #ca324b; }
+#ehlminebar .stone2 { color: #266ad5; }
+#ehlminebar .stone3 { color: #00835a; }
+#ehlminebar .stone4 { color: #463150; }
+#ehlminebar .stone5 { color: #8d49c7; }
 
-/* THE STATUS WORDS ARE THE ONE THING THAT WRAPS. They are a sentence -- what is
-   being worked on, or why it stopped -- and holding a sentence on one line on a
-   narrow window pushes the end of it off the side of the page. */
-#acc #ehlminelog { white-space: normal; }
-
-/* What came out, under the row. Its own line, and it may be long -- every gem
-   named with its count -- so it wraps like the prose it is. */
-#acc #ehlminegot {
-	margin: 0 0 0.6em;
-	color: #555;
+#ehlminebar .ehlactions, #ehlminebar .ehlpiles, #ehlminebar .ehlveins,
+#ehlminebar .ehlprogress, #ehlminebar #ehlshop, #ehlminebar summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+#ehlminebar .ehlactions { gap: 8px 13px; padding: 12px 15px; }
+#ehlminebar .ehlpiles, #ehlminebar .ehlveins { gap: 7px; }
+#acc #ehlminebar :is(input,select,button) {
+	border: 1px solid #91a7aa;
+	border-radius: 5px;
+	color: var(--ink);
+	background-color: white;
+	min-height: 33px;
+	margin: 0;
+	padding: 5px 8px;
+	font: 500 13px/1.35 system-ui, sans-serif;
+}
+#acc #ehlminebar input[type=number] { font-family: var(--figures); width: 5.3em; }
+#acc #ehlminebar input[type=checkbox] {
+	min-height: 0; width: 16px; height: 16px; accent-color: var(--teal);
+}
+#acc #ehlminebar button { font-weight: 650; cursor: pointer; padding-inline: 12px; }
+#acc #ehlminebar select { cursor: pointer; }
+#acc #ehlminebar :is(#ehlminepilego, #ehlshop button) {
+	background: var(--teal); color: white; border-color: var(--teal);
+}
+#acc #ehlminebar #ehlmineveingo { background: #1f4750; border-color: #1f4750; color: white; }
+#acc #ehlminebar #ehlmineres { color: #4d3674; background: #f6f2fb; border-color: #c1b1dc; }
+#acc #ehlminebar #ehlminestop { background: #9c293a; color: white; border-color: #9c293a; }
+#acc #ehlminebar button:hover:enabled { filter: brightness(.90); }
+#acc #ehlminebar :disabled { cursor: default; opacity: .66; }
+#acc #ehlminebar :focus-visible, #acc #ehlbar :focus-visible {
+	outline: 3px solid #7c54ae; outline-offset: 2px;
+}
+#ehlminebar label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; }
+#ehlminebar #ehlminereslog { flex-basis: 100%; font-size: 13px; }
+#ehlminebar #ehlminereslog:empty, #ehlminebar .ehlshoplog:empty,
+#ehlminebar .ehlsync:empty, #ehlminebar #ehlminegot:empty { display: none; }
+#ehlminebar .ehlprogress { font-size: 13px; padding: 0 15px; overflow-wrap: anywhere; }
+#ehlminebar .ehlprogress:has(#ehlminelog:not(:empty)) { padding-bottom: 10px; }
+#ehlminebar #ehlminegot { font-weight: 600; color: var(--teal); margin: 0 0 0 auto; }
+#ehlminebar #ehlminelog, #ehlminebar #ehlminereslog { color: var(--muted); }
+#ehlminebar.ehlactive #ehlminelog { color: var(--ink); }
+#ehlminebar .ehlsettings { border-top: 1px solid var(--rule); background: #fbfcfc; }
+#ehlminebar summary { list-style: none; font-size: 13px; cursor: pointer; padding: 9px 15px; }
+#ehlminebar summary::-webkit-details-marker { display: none; }
+#ehlminebar summary::before {
+	content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0;
+	transform: rotate(-45deg); margin-right: 3px;
+}
+#ehlminebar details[open] summary::before { transform: rotate(45deg); }
+#ehlminebar .ehlpolicy { margin-left: auto; color: var(--muted); }
+#ehlminebar .ehlpolicy.ehlarmed { color: #844414; font-weight: 600; }
+#ehlminebar #ehlshop { margin: 0; padding: 6px 15px 13px; gap: 10px 18px; min-width: 0; border: 0; }
+#ehlminebar #ehlshop legend { position: absolute; clip-path: inset(50%); }
+#acc #ehlshop input[type=number] { width: 8.5em; }
+#acc #ehlshop #ehlshopfallback { width: 5.5em; }
+#ehlminebar .ehlshoplog, #ehlminebar .ehlsync {
+	display: block; font-size: 13px; color: #745055; padding: 5px 15px 8px; overflow-wrap: anywhere;
+}
+@container (max-width: 820px) {
+	#ehlminebar .ehlmetric { padding: 10px 13px; }
+	#ehlminebar .ehlgem { column-gap: 4px; }
+	#ehlminebar .ehlstone { width: 20px; }
+	#ehlminebar .ehlactions { gap: 8px; padding: 10px; }
+}
+@container (max-width: 848px) {
+	#ehlminebar .ehlsplit { grid-template-columns: repeat(3,minmax(0,1fr)); row-gap: 8px; }
+	#ehlminebar .ehlkey { grid-column: 1 / -1; text-align: center; }
+	#ehlminebar .ehlgem:nth-child(2), #ehlminebar .ehlgem:nth-child(5) { border-left: 0; }
+}
+@container (max-width: 665px) {
+	#ehlminebar .ehlmetric { display: block; }
+	#ehlminebar .ehlrates { margin-top: 7px; gap: 2px; }
+	#ehlminebar .ehlrates b { flex: none; font-size: 14px; }
+	#ehlminebar .ehlpiles { width: 100%; }
+	#ehlminebar .ehlpolicy, #ehlminebar #ehlminegot { margin-left: 0; }
+}
+@container (max-width: 420px) {
+	#ehlminebar .ehlmetric { padding: 9px; }
+	#ehlminebar .ehltotal strong { font-size: 20px; }
+	#ehlminebar .ehlunit { font-size: 12px; margin-left: 4px; }
+	#acc #ehlminebar :is(button, select) { padding-inline: 6px; }
+	#ehlminebar .ehlgemdata { font-size: 12px; }
+	#ehlminebar .ehlstone { width: 16px; }
+	#ehlminebar .ehlgem { column-gap: 3px; }
 }

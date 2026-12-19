@@ -54,17 +54,9 @@
 // say it does the job, and only then is anything submitted. A point that has
 // gone quiet is skipped and costs nothing.
 //
-// THAT IS ALSO HOW A PILE YOU CANNOT TAKE IS SKIPPED. A pile of hot gems reads
-// "You find a pile of Hell rubies, just sitting out exposed to the elements.
-// You're going to need some hot protection to pick them up," and the game is
-// the thing that decides whether you have enough -- there is no number on the
-// page to compare against, and the player's resistances are not something a
-// static asset can ask KoLmafia for anyway. So the test is the same test as
-// for everything else here: ask for the pile, and if KoL does not offer the
-// button, leave it alone. Nothing is spent either way: the adventure goes on
-// the button, not on the asking, so a pile passed over costs only the request.
-// Picking one up has never cost HP in a logged run, so there is no damage to
-// guard against -- the protection gates the gems rather than softening a blow.
+// A blocked pile can show a disabled button with a numeric requirement
+// or repeat the form after submission. Only the blocked-pile handler can
+// request optional buffs. The regular pickup path never shops.
 //
 // AND IT STOPS AT THE FIRST THING IT DOES NOT UNDERSTAND, which on this page
 // is not caution for its own sake. Visiting a point of interest puts you IN a
@@ -82,6 +74,8 @@ var LOG_ID = 'ehlminelog';
 var STOP_ID = 'ehlminestop';
 var ELEM_ID = 'ehlmineelem';
 var ELEM_KEY = 'c26mineelem';
+var RES_ID = 'ehlmineres';
+var RES_LOG_ID = 'ehlminereslog';
 
 // Between one point and the next. The two requests a point takes are the two a
 // click takes, so the only thing that makes a loop different from a player is
@@ -109,17 +103,8 @@ var MAX_GONE = { vein: 12, pile: 100 };
 // actually costs.
 var COST = /\((\d+)\s*Adventure/i;
 
-// "You acquire Hell ruby (80)" and "You acquire an item: Hell hematite", which
-// is the singular form of the same line.
-//
-// THE SINGULAR FORM HAS NOTHING TO STOP AT -- no count, no bracket -- so it
-// takes the rest of the line and has the name cut out of it afterwards. Read
-// off a textContent, two of these lines can end up on one line with only
-// whitespace between them, and a pattern that simply allowed spaces in a name
-// swallowed the next sentence whole: "Hell ruby  You acquire Hell sapphire".
-var ACQUIRE_N = /You acquire\s+([A-Za-z][A-Za-z' -]*?)\s*\((\d[\d,]*)\)/g;
-var ACQUIRE_1 = /You acquire an item:[^\S\n]*([A-Za-z][^\n]*)/g;
-var NEXT_LINE = /\s{2,}|You acquire/;
+// Both KoL's item text and Mafia's formatted quantities are seen here.
+var REWARD = /You\s+acquire\s+(?:an item:\s*)?(?:([\d,]+)\s+)?Hell\s+(diamond|ruby|rubies|sapphire|emerald|hematite|amethyst)s?(?=\b|You acquire)(?:\s*\(([\d,]+)\))?/gi;
 
 // The element out of a pile group's own key: "Pile of Cold Gems" -> "Cold".
 // Taken from the key rather than from a list of elements, so a sixth kind
@@ -189,11 +174,15 @@ var JOBS = {
 };
 
 var running = null;    // the job in hand, or null
+var pendingPoint = false;  // Stop can be pressed while a request is in flight
+var maximizing = false;
+var skippedPiles = [];     // protection may change when the player changes gear
 var timer = 0;
 var want = 0;          // units asked for
 var spent = 0;         // units used
 var took = 0;          // points actually taken
 var gone = 0;          // points in a row that gave nothing
+var veinFilter = '';   // filter in force when the vein queue was built
 var queues = {};       // job -> points still to try
 var tried = {};        // job -> room index -> 1, so a refill never repeats one
 var got = {};          // item name -> how many, over the whole run
@@ -259,7 +248,7 @@ function action(doc, job) {
 		which = f.querySelector('input[name="whichchoice"]');
 		opt = f.querySelector('input[name="option"]');
 		btn = f.querySelector('input[type="submit"], button');
-		if (!which || !opt || !btn) continue;
+		if (!which || !opt || !btn || btn.disabled || btn.hasAttribute('disable')) continue;
 		label = (btn.value || btn.textContent || '').trim();
 		if (!job.button.test(label)) continue;
 		var pw = f.querySelector('input[name="pwd"]');
@@ -309,23 +298,17 @@ function submit(act) {
 // nothing, which would be a lie about the game and a bug in this file.
 function acquired(text) { return /You acquire/i.test(text); }
 
-// Everything the reply says was acquired, counted into the run's running total.
-// Read off the text rather than the markup: KoLmafia rewrites item names on the
-// way through -- its own tooltips, and any relay override that renames items --
-// so the tags around a name are not ours to rely on, while the words between
-// them are. A name these miss
-// costs the totals line a number and costs the run nothing.
-function collect(text) {
-	var m;
-	ACQUIRE_N.lastIndex = 0;
-	while ((m = ACQUIRE_N.exec(text))) {
-		got[m[1]] = (got[m[1]] || 0) + +m[2].replace(/,/g, '');
+function collect(text, expected) {
+	var m, found = false;
+	REWARD.lastIndex = 0;
+	while ((m = REWARD.exec(text))) {
+		var name = 'Hell ' + m[2].toLowerCase().replace(/rubies$/, 'ruby');
+		var n = Number((m[1] || m[3] || '1').replace(/,/g, ''));
+		if ((expected && name !== expected) || !Number.isSafeInteger(n) || n <= 0) continue;
+		got[name] = (got[name] || 0) + n;
+		found = true;
 	}
-	ACQUIRE_1.lastIndex = 0;
-	while ((m = ACQUIRE_1.exec(text))) {
-		var name = m[1].split(NEXT_LINE)[0].trim();
-		if (name) got[name] = (got[name] || 0) + 1;
-	}
+	return found;
 }
 
 // ---------------------------------------------------------------- the queue
@@ -368,9 +351,13 @@ function pileElements() {
 // coordinates. accRenderSection() filters on `e.t + ' ' + e.xy`, so matching
 // anything else would let a row be on screen and not mined, or mined and not
 // on screen -- which is the whole of what this is for.
-function pageFilter() {
+function filterText() {
 	var box = document.getElementById('accfilter');
-	var raw = box ? (box.value || '').trim() : '';
+	return box ? (box.value || '').trim() : '';
+}
+
+function pageFilter() {
+	var raw = filterText();
 	if (!raw) return null;
 
 	if (typeof window.accFilterMatch === 'function') {
@@ -409,14 +396,13 @@ function points(job) {
 		// is the pile's own title, rather than on the rows -- a row names the
 		// zone the pile sits in, and a zone called The Icy Cryogenics Vault is
 		// not a cold pile.
-		if (job.elements && elem) {
-			var m = PILE_ELEM.exec(k);
-			if (!m || m[1] !== elem) return;
-		}
+		var pile = job.elements && PILE_ELEM.exec(k);
+		if (job.elements && elem && (!pile || pile[1] !== elem)) return;
 		(acc.poi[k] || []).forEach(function (e) {
 			if (!e || !e.h) return;
 			if (f && !f.test(e.t + ' ' + e.xy)) return;
-			out.push(e);
+			// Keep the group even under "Any element", without editing the game's data.
+			out.push(pile ? Object.assign({}, e, { kind: pile[1].toLowerCase() }) : e);
 		});
 	});
 	return out;
@@ -443,15 +429,160 @@ function refill(job) {
 	return added;
 }
 
+// A wave starts at each Mine or Take click. Persist only the new gain from
+// each completed action. A page reload reads the character's current KoL day.
+var GEMS = ['diamond', 'ruby', 'sapphire', 'emerald', 'hematite', 'amethyst'];
+var daily = null, loadingStats = false, savedWave = {};
+var waveKey = '', statsError = false;
+
+function gemCounts() {
+	var counts = {};
+	GEMS.forEach(function (key) { counts[key] = got['Hell ' + key] || 0; });
+	return counts;
+}
+
+function gemTotal(counts) {
+	return GEMS.reduce(function (n, key) { return n + counts[key]; }, 0);
+}
+
+function number(n) { return n.toLocaleString('en-US'); }
+function average(total, adv) {
+	return adv ? (total / adv).toLocaleString('en-US', {
+		minimumFractionDigits: 2, maximumFractionDigits: 2
+	}) : '—';
+}
+
+function displayYield() {
+	var wave = gemCounts();
+	function put(id, value) {
+		var el = document.getElementById(id);
+		if (el && el.textContent !== value) el.textContent = value;
+	}
+	function metric(scope, counts, adv) {
+		var total = counts && gemTotal(counts);
+		put(scope + 'total', counts ? number(total) : '—');
+		put(scope + 'adv', counts ? number(adv) : '—');
+		put(scope + 'avg', counts ? average(total, adv) : '—');
+	}
+	metric('ehlwave', wave, spent);
+	metric('ehlday', daily, daily && daily.adv);
+	GEMS.forEach(function (key) {
+		put('ehlwave' + key, number(wave[key]));
+		put('ehlday' + key, daily ? number(daily[key]) : '—');
+	});
+	put('ehlsync', statsError ? 'Daily totals unavailable. Reload to reconnect.' : '');
+}
+
+async function syncYield(op, cost) {
+	var counts = gemCounts(), fields = { op: op, pwd: window.ehlResPwd };
+	if (op === 'add') {
+		if (!daily) return;
+		fields.day = daily.day;
+		fields.tag = waveKey + '-' + spent;
+		fields.adv = cost;
+		GEMS.forEach(function (key) { fields[key] = counts[key] - (savedWave[key] || 0); });
+	}
+	try {
+		var response = await fetch('/crimbo26_stats.ash', {
+			method: 'POST', credentials: 'same-origin', redirect: 'error',
+			body: new URLSearchParams(fields)
+		});
+		if (!response.ok) throw new Error('Daily totals unavailable');
+		var data = await response.json();
+		if (!GEMS.concat(['adv', 'day']).every(function (k) {
+			return Number.isSafeInteger(data[k]) && data[k] >= 0;
+		})) throw new Error('Invalid daily totals');
+		daily = data;
+		savedWave = counts;
+		statsError = false;
+	} catch (err) {
+		// A statistics failure must never replay a pickup or a purchase.
+		daily = null;
+		statsError = true;
+	}
+	displayYield();
+}
+
+function node(parent, tag, cls, text) {
+	var el = document.createElement(tag);
+	if (cls) el.className = cls;
+	if (text) el.textContent = text;
+	parent.appendChild(el);
+	return el;
+}
+
+// Small faceted cuts. Labels carry the meaning even without color.
+function stone(parent, i) {
+	var cuts = [
+		'7,3 17,3 22,10 12,22 2,10',
+		'7,2 17,2 22,9 19,18 12,22 5,18 2,9',
+		'12,1 21,9 20,17 12,23 4,17 3,9',
+		'7,2 17,2 21,6 21,18 17,22 7,22 3,18 3,6',
+		'12,1 21,6 21,17 12,23 3,17 3,6',
+		'12,1 20,7 18,20 12,23 4,18 5,8'
+	];
+	var icon = node(parent, 'span', 'ehlstone stone' + i);
+	icon.setAttribute('aria-hidden', 'true');
+	icon.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor">' +
+		'<polygon points="' + cuts[i] + '"/>' +
+		'<polygon points="' + cuts[i] + '" fill="white" opacity=".23"/>' +
+		'<path d="M4 9L12 5L20 9L12 17Z" fill="currentColor"/>' +
+		'<path d="M4 9L12 5L9 10Z" fill="white" opacity=".8"/>' +
+		'<path d="M12 5L20 9L9 10Z" fill="white" opacity=".34"/>' +
+		'<path d="M20 9L12 17L9 10Z" fill="#122b3a" opacity=".33"/>' +
+		'<path d="M4 9L9 10L12 17Z" fill="white" opacity=".12"/></svg>';
+}
+
+function addYield(b) {
+	var header = node(b, 'div', 'ehlyield');
+	[['ehlwave', 'This wave'], ['ehlday', 'Today']].forEach(function (row) {
+		var section = node(header, 'div', 'ehlmetric');
+		var group = node(section, 'div', 'ehltotal');
+		node(group, 'span', 'ehlscope', row[1]);
+		node(group, 'strong').id = row[0] + 'total';
+		node(group, 'span', 'ehlunit', 'gems');
+		var rates = node(section, 'div', 'ehlrates');
+		[['adv', 'adv'], ['avg', 'gems/adv']].forEach(function (col) {
+			var line = node(rates, 'div');
+			node(line, 'b').id = row[0] + col[0];
+			node(line, 'span', '', col[1]);
+		});
+	});
+	var gems = node(b, 'div', 'ehlsplit');
+	gems.setAttribute('role', 'group');
+	gems.setAttribute('aria-label', 'Gems this wave and today');
+	var keyLabel = node(gems, 'div', 'ehlkey');
+	node(keyLabel, 'b', '', 'Wave');
+	node(keyLabel, 'span', '', ' / Today');
+	GEMS.forEach(function (key, i) {
+		var group = node(gems, 'div', 'ehlgem');
+		stone(group, i);
+		node(group, 'span', 'ehlgemname', key[0].toUpperCase() + key.slice(1));
+		var data = node(group, 'div', 'ehlgemdata');
+		node(data, 'b').id = 'ehlwave' + key;
+		node(data, 'span', 'ehlslash', ' / ');
+		node(data, 'span').id = 'ehlday' + key;
+		group.title = 'Hell ' + key + ' · this wave / today';
+	});
+	node(b, 'div', 'ehlsync').id = 'ehlsync';
+	loadingStats = true;
+	syncYield('load').finally(function () { loadingStats = false; drawStatus(); });
+}
+
 // --------------------------------------------------------------- the status
 
 function drawStatus() {
+	displayYield();
+	var panel = document.getElementById(BAR_ID);
+	if (panel) panel.classList.toggle('ehlactive', !!running);
 	var log = document.getElementById(LOG_ID);
 	if (log) {
 		var unit = running ? running.unit : '';
 		if (running) {
 			log.innerHTML = 'Working: <b>' + spent + '</b> of ' + want + ' '
 				+ plural(want, unit) + (where ? ' · ' + esc(where) : '');
+		} else if (want && !where && spent === want) {
+			log.innerHTML = 'Wave complete · <b>' + spent + '</b> of ' + want + ' adv';
 		} else if (want) {
 			log.innerHTML = 'Stopped after <b>' + spent + '</b> of ' + want
 				+ ' · ' + esc(where);
@@ -474,12 +605,30 @@ function drawStatus() {
 	Object.keys(JOBS).forEach(function (k) {
 		var go = document.getElementById(goId(k));
 		if (!go) return;
-		go.textContent = running && running.name === k ? 'Working…' : goLabel(k);
+		go.textContent = running && running.name === k ? 'Working…'
+			: k === 'vein' ? 'Mine veins' + (pageFilter() ? ' · filtered' : '') : 'Take piles';
+		var box = document.getElementById(boxId(k));
+		if (box) box.disabled = busy();
 		// BOTH buttons go dead while either runs. One loop at a time: they
 		// share the queue, the counters and the totals line, and two at once
 		// would interleave into nonsense.
-		go.disabled = !!running;
+		go.title = goLabel(k);
+		go.disabled = busy() || (k === 'pile' && editing);
 	});
+	var sel = document.getElementById(ELEM_ID);
+	if (sel) sel.disabled = busy();
+	var res = document.getElementById(RES_ID);
+	if (res) {
+		res.disabled = busy() || !resistanceTarget();
+		res.textContent = maximizing ? 'Equipping…'
+			: 'Maximize ' + (elem || 'all') + ' res';
+	}
+	if (settingsRow) {
+		settingsRow.disabled = busy();
+		saveButton.disabled = !editing;
+	}
+	if (log && skipped) log.appendChild(document.createTextNode(
+		' · ' + skipped + ' blocked ' + plural(skipped, 'pile') + ' skipped'));
 	var stop = document.getElementById(STOP_ID);
 	if (stop) stop.style.display = running ? '' : 'none';
 }
@@ -489,11 +638,7 @@ function esc(t) {
 		.replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// The button says the whole of what pressing it will do, which is why there is
-// no dialog in front of it: a button reading "Mine 20 turns of veins" beside the
-// box the 20 was typed into has already asked the question a confirm box would
-// ask. The pile button names the element for the same reason -- what it is
-// about to do is not the same thing with Cold chosen as with nothing chosen.
+// The tooltip includes the adventure budget and the active filter or element.
 function goLabel(k) {
 	var n = turns[k], t = n + ' ' + plural(n, 'turn');
 	if (k === 'vein') {
@@ -503,7 +648,247 @@ function goLabel(k) {
 	return 'Take ' + t + ' of ' + (elem ? elem + ' ' : '') + 'piles';
 }
 
+// ------------------------------------------------------- blocked Gem Piles
+var options = null, editing = false, saving = false;
+var controls = {}, settingsRow, shopLog, saveButton;
+var skipped = 0, retried = null;
+
+async function shopRequest(op, fields) {
+	if (!window.ehlResPwd) throw new Error('Reload the labyrinth for a fresh session.');
+	var r = await fetch('/crimbo26_shop.ash', {
+		method: 'POST', credentials: 'same-origin', redirect: 'error',
+		body: new URLSearchParams(Object.assign({ op: op, pwd: window.ehlResPwd }, fields))
+	});
+	if (!r.ok) throw new Error('Resistance helper HTTP ' + r.status);
+	var data = await r.json();
+	if (data.state === 'error') {
+		if (op === 'boost') showShop(data);
+		throw new Error(data.message);
+	}
+	if (!['ready', 'blocked', 'settings', 'snapshot'].includes(data.state)) {
+		throw new Error('Invalid response. Check Mafia and reload the labyrinth.');
+	}
+	return data;
+}
+
+function showShop(data) {
+	var policy = document.getElementById('ehlpolicy');
+	if (policy) {
+		policy.textContent = [data.casts ? 'Buffs on' : 'Buffs off',
+			data.enabled ? 'Mall on · ' + number(data.perpile) + ' Meat/pile' : 'Mall off',
+			data.skip ? 'Skip blocked' : 'Stop if blocked'].join('  ·  ');
+		policy.classList.toggle('ehlarmed', data.enabled === true);
+	}
+	var charge = data.charged < 0 ? 'Check _crimbo26MallSpent'
+		: data.enabled || data.charged ? 'Mall today · ' + number(data.charged)
+			+ (data.enabled ? ' of ' + number(data.daily) : '') + ' Meat counted' : '';
+	shopLog.textContent = [data.message, charge].filter(Boolean).join(' · ');
+}
+
+function readControls() {
+	var fields = {};
+	Object.keys(controls).forEach(function (key) {
+		var input = controls[key];
+		fields[key] = input.type === 'checkbox' ? input.checked : input.value;
+	});
+	return fields;
+}
+
+async function syncShop(op) {
+	if (op !== 'load' && busy()) return;
+	saving = true;
+	drawStatus();
+	try {
+		var data = await shopRequest(op, op === 'save' ? readControls() : {});
+		if (data.state !== 'settings') throw new Error('Settings were not confirmed.');
+		options = data;
+		Object.keys(controls).forEach(function (key) {
+			var input = controls[key];
+			if (input.type === 'checkbox') input.checked = data[key] === true;
+			else input.value = data[key];
+		});
+		editing = false;
+		showShop(data);
+	} catch (err) {
+		shopLog.textContent = err.message + (options ? '' : ' · Automatic recovery off');
+	} finally {
+		saving = false;
+		drawStatus();
+	}
+}
+
+function addShop(b) {
+	var row = document.createElement('fieldset');
+	row.id = 'ehlshop';
+	settingsRow = row;
+	var legend = document.createElement('legend');
+	legend.textContent = 'When a pile needs more resistance';
+	row.appendChild(legend);
+	function field(key, label, hint, max) {
+		var wrap = document.createElement('label');
+		var input = document.createElement('input');
+		input.id = 'ehlshop' + key;
+		input.type = max ? 'number' : 'checkbox';
+		if (max) {
+			input.min = '0';
+			input.max = String(max);
+			input.value = '0';
+			wrap.appendChild(document.createTextNode(label + ' '));
+		}
+		wrap.title = hint;
+		wrap.appendChild(input);
+		if (!max) wrap.appendChild(document.createTextNode(' ' + label));
+		row.appendChild(wrap);
+		controls[key] = input;
+	}
+	field('casts', 'Cast buffs first', 'Use current MP for eligible Maximizer spells.');
+	field('enabled', 'Buy & use potions (player mall only)', 'Spend Meat only for a plan that covers the shortfall.');
+	field('perpile', 'Meat/pile', 'Total cap for all potions for one blocked pile.', 999999999);
+	field('daily', 'Meat/day', 'Cap across runs for this character until rollover.', 999999999);
+	field('fallback', 'If no number, aim for', 'Only for a confirmed refusal with no level. Zero prevents spending in this case.', 999);
+	field('skip', 'Skip blocked piles', 'Move on when resistance is still too low.');
+	saveButton = document.createElement('button');
+	saveButton.type = 'button';
+	saveButton.textContent = 'Save';
+	saveButton.addEventListener('click', function () { syncShop('save'); });
+	row.appendChild(saveButton);
+	shopLog = document.createElement('span');
+	shopLog.setAttribute('role', 'status');
+	shopLog.className = 'ehlshoplog';
+	row.addEventListener('input', function () {
+		editing = true;
+		shopLog.textContent = 'Save settings before taking piles.';
+		drawStatus();
+	});
+	var details = node(b, 'details', 'ehlsettings');
+	var summary = node(details, 'summary');
+	node(summary, 'strong', '', 'Resistance & spending');
+	node(summary, 'span', 'ehlpolicy').id = 'ehlpolicy';
+	details.appendChild(row);
+	details.addEventListener('toggle', function () {
+		if (editing) details.open = true;
+	});
+	b.appendChild(shopLog);
+	syncShop('load');
+}
+
+// The "need some protection" flavor text also appears on successful piles.
+// Only use it without a numeric requirement if pickup is missing or refused.
+function resistanceGate(doc) {
+	var text = (doc.body.textContent || '').replace(/\s+/g, ' ');
+	var title = /Pile of (hot|cold|spooky|stench|sleaze) Gems/i.exec(text);
+	if (!title || acquired(text) || /out of adventures|(?:not|don't have) enough adventures|too drunk|beaten up|already taken|not enough turns/i.test(text)) return null;
+	var kind = title[1].toLowerCase();
+	if (elem && elem.toLowerCase() !== kind) return null;
+	var m = /requires\s+(\d+)\s+(hot|cold|spooky|stench|sleaze)\s+resistance/i.exec(text);
+	if (m && m[2].toLowerCase() === kind && +m[1] > 0 && +m[1] <= 999) {
+		return { kind: kind, required: +m[1] };
+	}
+	if (!m && !/requires\s+\d/i.test(text) &&
+			text.toLowerCase().includes('need some ' + kind + ' protection to pick them up')) {
+		return { kind: kind, required: 0 };
+	}
+	return null;
+}
+
+async function pileSnapshot(e) {
+	var data = await shopRequest('snapshot', { kind: e.kind });
+	if (data.state !== 'snapshot' || !data.gem ||
+			![data.quantity, data.turns, data.adventures].every(Number.isSafeInteger)) {
+		throw new Error('Cannot check pile inventory. Update the relay scripts and reload.');
+	}
+	return data;
+}
+
+async function countPoint(cost) {
+	spent += cost;
+	took++;
+	gone = 0;
+	drawStatus();
+	await syncYield('add', cost);
+	if (running) timer = setTimeout(step, PAUSE_MS);
+}
+
+// Check before allowing another submission, skip or shop. A redirect may
+// hide the reward from the DOM, or show the pickup button alongside it.
+async function settledPile(e, before, cost, text) {
+	var after = await pileSnapshot(e);
+	var gained = after.quantity - before.quantity;
+	var used = Math.max(after.turns - before.turns, before.adventures - after.adventures);
+	if (before.gem !== after.gem || gained < 0 || used > cost) {
+		stop('unexpected inventory or turn change at ' + e.xy + ' — check the gCLI');
+		return true;
+	}
+	if (gained > 0) {
+		got[after.gem] = (got[after.gem] || 0) + gained;
+		await countPoint(cost);
+		return true;
+	}
+	// Accept an explicit matching reward even if local inventory lags.
+	if (collect(text, before.gem)) {
+		await countPoint(cost);
+		return true;
+	}
+	if (used > 0 || acquired(text)) {
+		spent += Math.max(0, used);
+		if (used > 0) await syncYield('add', used);
+		stop('unconfirmed ' + before.gem + ' pickup at ' + e.xy + ' — check the gCLI before continuing');
+		return true;
+	}
+	return false;
+}
+
+async function blockedPile(doc, e, gate, before, cost) {
+	if (gate.kind !== e.kind) return stop('unexpected pile element at ' + e.xy);
+	var choice = choiceNumber(doc);
+	if (choice && choice !== '1652') return stop('unexpected choice ' + choice + ' at ' + e.xy);
+	if (!running) return;
+	var target = gate.required || (options && options.fallback);
+	var why = e.xy + ' needs ' + (gate.required || 'more') + ' ' + gate.kind + ' resistance';
+	where = why;
+	drawStatus();
+
+	// Close the point before trying to cast, buy, or open another one.
+	var left = parse(await get('crimbo26.php?action=leave'));
+	if (await settledPile(e, before, cost, left.body.textContent || '')) return;
+	if (!running) return;
+	if (choiceNumber(left) || left.querySelector('form[action*="fight.php"], input[type="password"]')) {
+		return stop('could not leave the pile at ' + e.xy + ' safely');
+	}
+	if (options && (options.casts || options.enabled) && target > 0 && retried !== e.i) {
+		where = 'Checking ' + gate.kind + ' resistance for ' + e.xy;
+		drawStatus();
+		var data = await shopRequest('boost', Object.assign(readControls(), gate));
+		if (data.state === 'settings') throw new Error('Missing resistance result.');
+		showShop(data);
+		if (data.level > 0) document.getElementById(RES_LOG_ID).textContent =
+			gate.kind + ' resistance ' + data.level;
+		if (!running) return;
+		if (data.state === 'ready' && data.level >= target) {
+			retried = e.i;
+			queues.pile.unshift(e);
+			timer = setTimeout(step, PAUSE_MS);
+			return;
+		}
+		why += ' · ' + data.message;
+	}
+	if (retried === e.i) why += ' · still blocked after retry';
+	if (!gate.required && !target) why += ' · no level given, fallback off';
+	if (!options || !options.skip) {
+		delete tried.pile[e.i];
+		return stop(why);
+	}
+	skippedPiles.push(e.i);
+	skipped++;
+	gone++;
+	where = 'Skipped ' + why;
+	drawStatus();
+	timer = setTimeout(step, PAUSE_MS);
+}
+
 // ---------------------------------------------------------------- the loop
+
+function busy() { return !!running || pendingPoint || maximizing || saving || loadingStats; }
 
 function stop(why) {
 	running = null;
@@ -512,18 +897,25 @@ function stop(why) {
 	drawStatus();
 }
 
-// A SECOND RUN PICKS UP WHERE THE FIRST LEFT OFF, which is why `queues` and
-// `tried` are not cleared here. ONE QUEUE PER JOB, so that starting the other
-// one does not throw away points this one has already marked as tried -- they
-// would then never be offered again, which a single shared queue did.
-//
-// A point already taken is spent, a point found gone is gone, and neither is
-// worth a request a second time -- while a point
-// dug since the last run is not in `tried` and so is picked up by the refill
-// below. Only the run's own counters start again.
-function start(k) {
-	if (running) return;
+// Refill marks queued points as tried. Release only unvisited entries when
+// the selection changes so a new wave cannot repeat a completed pickup.
+function releaseQueue(k) {
+	queues[k].forEach(function (e) { delete tried[k][e.i]; });
+	queues[k] = [];
+}
+
+async function start(k) {
+	if (busy() || (k === 'pile' && editing)) return;
+	skipped = 0;
+	got = {};
+	savedWave = {};
+	waveKey = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+	retried = null;
 	var job = JOBS[k];
+	if (job.filtered && filterText() !== veinFilter) {
+		releaseQueue(k);
+		veinFilter = filterText();
+	}
 	var all = refill(job);
 	if (all === null) {
 		where = 'the labyrinth has not finished loading';
@@ -536,18 +928,26 @@ function start(k) {
 	spent = 0;
 	took = 0;
 	gone = 0;
-	got = {};
 	where = '';
+	// Pick up rollover and any gains from a different relay tab.
+	loadingStats = true;
 	drawStatus();
-	step();
+	await syncYield('load');
+	loadingStats = false;
+	drawStatus();
+	if (running) step();
 }
 
-function step() {
+async function step() {
 	var job = running;
 	if (!job) return;
 
 	if (spent >= want) {
-		return stop('did the ' + want + ' ' + plural(want, job.unit) + ' asked for');
+		return stop('');
+	}
+	// Finish any room already opened, then require a new click for a new filter.
+	if (job.filtered && filterText() !== veinFilter) {
+		return stop('vein filter changed · press Mine veins to use the new filter');
 	}
 	if (gone >= MAX_GONE[job.name]) {
 		return stop(MAX_GONE[job.name] + ' ' + plural(2, job.name) + ' in a row gave '
@@ -568,75 +968,62 @@ function step() {
 	}
 
 	var e = queues[job.name].shift();
+	pendingPoint = true;
 	where = e.t + ' at ' + e.xy;
 	drawStatus();
 
-	get(e.h).then(function (html) {
-		// Stop pressed while this was out. Nothing has been spent yet, so the
-		// point goes back on the queue rather than staying marked as tried --
-		// `tried` is what a later run reads to know what not to ask about
-		// again, and this one was never asked.
+	try {
+		var before = job.elements ? await pileSnapshot(e) : null;
 		if (!running) { queues[job.name].unshift(e); return; }
-		var doc = parse(html);
+		var doc = parse(await get(e.h));
 		var act = action(doc, job);
+		var cost = act ? job.units(act.label) : 1;
+		if (before && await settledPile(e, before, cost, doc.body.textContent || '')) return;
+		if (!running) { queues[job.name].unshift(e); return; }
+		if (job.elements && !act) {
+			var gate = resistanceGate(doc);
+			if (gate) return await blockedPile(doc, e, gate, before, cost);
+		}
 		if (!act) {
 			var c = choiceNumber(doc);
-			// A CHOICE WITH NO BUTTON OF OURS IN IT is two different things, and
-			// only the job can tell them apart. For a pile it is the ordinary
-			// answer to "you have no hot protection" and costs nothing, so it is
-			// passed over like any other skip. For a vein there is no such
-			// state, so it means the player is standing in a choice this file
-			// does not know, and the rest of the game waits on it.
-			if (c && !job.elements) {
+			if (c) {
 				return stop('the point of interest at ' + e.xy + ' opened choice '
 					+ c + ' instead of a ' + job.name + ' — answer it in the '
 					+ 'game before running this again');
 			}
+			if (job.elements) skippedPiles.push(e.i);
 			gone++;
 			drawStatus();
 			timer = setTimeout(step, PAUSE_MS);
 			return;
 		}
 
-		var cost = job.units(act.label);
 		if (spent + cost > want) {
 			return stop('the next ' + job.name + ' costs ' + cost + ' '
 				+ plural(cost, job.unit) + ' and ' + (want - spent) + ' of the '
 				+ want + ' asked for ' + (want - spent === 1 ? 'is' : 'are') + ' left');
 		}
 
-		// NO `running` CHECK AFTER THIS POINT UNTIL THE COUNTING IS DONE. The
-		// request has gone; the step happened whether or not Stop was pressed
-		// while it was out, and dropping the gems and the count because the
-		// answer came back a moment late would make the totals a lie about the
-		// day. Stop is honoured by not scheduling the next one.
-		return submit(act).then(function (res) {
-			var rdoc = parse(res);
-			var text = (rdoc.body ? rdoc.body.textContent : res) || '';
-
-			// STILL OFFERING THE SAME BUTTON means nothing was taken -- out of
-			// adventures, taken between the two requests, or something this has
-			// never seen. Whatever it was, going on would just do it again.
-			if (action(rdoc, job)) {
-				return stop('the ' + job.name + ' at ' + e.xy + ' did not give — '
-					+ firstWords(text));
-			}
-			if (!acquired(text)) {
-				return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — '
-					+ firstWords(text));
-			}
-			collect(text);
-
-			spent += cost;
-			took++;
-			gone = 0;
-			drawStatus();
-			if (!running) return;
-			timer = setTimeout(step, PAUSE_MS);
-		});
-	}).catch(function (err) {
+		// Finish accounting for an already submitted choice even after Stop.
+		var rdoc = parse(await submit(act));
+		var text = rdoc.body.textContent || '';
+		if (before && await settledPile(e, before, cost, text)) return;
+		var repeated = action(rdoc, job);
+		if (job.elements && running && act.choice === '1652' && (repeated || /requires\s+\d+/i.test(text))) {
+			var refusal = resistanceGate(rdoc);
+			if (refusal) return await blockedPile(rdoc, e, refusal, before, cost);
+		}
+		if (repeated || !acquired(text)) {
+			return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — ' + firstWords(text));
+		}
+		collect(text);
+		await countPoint(cost);
+	} catch (err) {
 		stop('stopped on an error: ' + (err && err.message ? err.message : err));
-	});
+	} finally {
+		pendingPoint = false;
+		if (!running) drawStatus();
+	}
 }
 
 // Enough of KoL's own words to say why it refused, and no more: the status line
@@ -662,7 +1049,7 @@ function bar() {
 		after = clear && clear.parentNode;
 	}
 	if (!after || !after.parentNode) return null;
-	b = document.createElement('p');
+	b = document.createElement('div');
 	b.id = BAR_ID;
 	after.parentNode.insertBefore(b, after.nextSibling);
 	return b;
@@ -677,15 +1064,14 @@ function addJob(b, k) {
 			+ 'in the order the list has them. With the Filter box above in '
 			+ 'use, only the veins it leaves on screen are mined'
 		: 'How many adventures to spend taking Gem Piles, farthest from the '
-			+ 'entrance first. One you have no elemental protection for is '
-			+ 'passed over, which spends nothing';
+			+ 'entrance first. Check the resistance settings below before starting.';
 	var box = document.createElement('input');
 	box.type = 'number';
 	box.id = boxId(k);
 	box.min = '1';
 	box.max = String(job.max);
 	box.value = String(turns[k]);
-	box.style.width = '4em';
+	box.setAttribute('aria-label', (k === 'vein' ? 'Vein' : 'Pile') + ' adventures');
 	box.addEventListener('change', function () {
 		turns[k] = clamp(k, +box.value);
 		box.value = String(turns[k]);
@@ -693,7 +1079,7 @@ function addJob(b, k) {
 		drawStatus();
 	});
 	label.appendChild(box);
-	label.appendChild(document.createTextNode(' ' + plural(turns[k], job.unit)));
+	label.appendChild(document.createTextNode(' adv'));
 	b.appendChild(label);
 
 	var go = document.createElement('button');
@@ -714,8 +1100,10 @@ function addJob(b, k) {
 function addElements(b) {
 	var sel = document.createElement('select');
 	sel.id = ELEM_ID;
+	sel.setAttribute('aria-label', 'Pile element');
 	sel.title = 'Take only piles of one element, or Any for all of them';
 	sel.addEventListener('change', function () {
+		releaseQueue('pile');
 		elem = sel.value;
 		try { localStorage.setItem(ELEM_KEY, elem); } catch (e) {}
 		drawStatus();
@@ -746,13 +1134,77 @@ function fillElements() {
 	drawStatus();
 }
 
+function resistanceTarget() {
+	if (!elem) return 'elemental';
+	return /^(hot|cold|spooky|stench|sleaze)$/i.test(elem) ? elem.toLowerCase() : '';
+}
+
+async function equipResistance() {
+	var target = resistanceTarget();
+	if (busy() || !target) return;
+	var log = document.getElementById(RES_LOG_ID);
+	var pwd = window.ehlResPwd;
+	if (!pwd) {
+		log.textContent = 'Reload the labyrinth to refresh your session.';
+		return;
+	}
+	maximizing = true;
+	log.textContent = 'Maximizing ' + target + ' resistance…';
+	drawStatus();
+	try {
+		var reply = await fetch('/crimbo26_res.ash', {
+			method: 'POST',
+			credentials: 'same-origin',
+			redirect: 'error',
+			body: new URLSearchParams({ pwd: pwd, target: target })
+		});
+		if (!reply.ok) throw new Error('HTTP ' + reply.status);
+		var result = (await reply.text()).trim();
+		if (!result.startsWith('OK ')) {
+			log.textContent = result && result.length < 120 && !result.includes('<')
+				? result : 'Unexpected Maximizer reply. Check the gCLI.';
+			return;
+		}
+		log.textContent = 'Resistance levels · ' + result.slice(3);
+		skippedPiles.forEach(function (id) { delete tried.pile[id]; });
+		skippedPiles = [];
+	} catch (err) {
+		log.textContent = 'Cannot confirm the gear change. Check equipment and the gCLI. '
+			+ err.message;
+	} finally {
+		maximizing = false;
+		drawStatus();
+	}
+}
+
+function addResistance(b) {
+	var btn = document.createElement('button');
+	btn.id = RES_ID;
+	btn.type = 'button';
+	btn.title = 'Equip gear for the selected resistance. Any element maximizes the sum '
+		+ 'of all five. Gear stays equipped. No piles are taken.';
+	btn.addEventListener('click', equipResistance);
+	b.appendChild(btn);
+	var log = document.createElement('span');
+	log.id = RES_LOG_ID;
+	log.className = 'c26status';
+	log.setAttribute('role', 'status');
+	b.appendChild(log);
+}
+
 function build() {
 	var b = bar();
 	if (!b || document.getElementById(goId('vein'))) return;
 
-	addJob(b, 'vein');
-	addJob(b, 'pile');
-	addElements(b);
+	addYield(b);
+	var actions = node(b, 'div', 'ehlactions');
+	var piles = node(actions, 'div', 'ehlpiles');
+	addElements(piles);
+	addJob(piles, 'pile');
+	var veins = node(actions, 'div', 'ehlveins');
+	addJob(veins, 'vein');
+	addResistance(actions);
+	var status = node(b, 'div', 'ehlprogress');
 
 	var halt = document.createElement('button');
 	halt.id = STOP_ID;
@@ -761,12 +1213,13 @@ function build() {
 	halt.style.display = 'none';
 	halt.title = 'Finish the one in hand and do no more';
 	halt.addEventListener('click', function () { stop('stopped by hand'); });
-	b.appendChild(halt);
+	status.appendChild(halt);
 
 	var log = document.createElement('span');
 	log.id = LOG_ID;
 	log.className = 'c26status';
-	b.appendChild(log);
+	log.setAttribute('role', 'status');
+	status.appendChild(log);
 
 	// WHAT CAME OUT, on a line of its own. It is the answer rather than a
 	// control, it grows as the run goes on, and it is the part worth reading
@@ -774,7 +1227,8 @@ function build() {
 	var gotEl = document.createElement('p');
 	gotEl.id = GOT_ID;
 	gotEl.className = 'c26status';
-	b.parentNode.insertBefore(gotEl, b.nextSibling);
+	status.appendChild(gotEl);
+	addShop(b);
 
 	// The rooms arrive from a fetch that is normally still out at this point,
 	// so the element menu is filled again once they land. Cheap, and a no-op

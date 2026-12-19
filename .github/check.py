@@ -42,9 +42,12 @@ asked |= set(re.findall(r'ehlScriptTag\([^,]+,\s*"([\w.\-]+)"\)', ash))
 if len(asked) < 4:
 	fail.append('only found %d asset names in crimbo26.ash; the check is broken'
 		% len(asked))
+# The gear button calls a local ASH script directly, outside the page tags.
+for f in js:
+	asked.update(re.findall(r"""fetch\(['"]/([\w.-]+\.ash)['"]""", f.read_text()))
 for name in sorted(asked):
 	if not (ROOT / 'relay' / name).exists():
-		fail.append('relay/crimbo26.ash asks for relay/%s, which is not here' % name)
+		fail.append('missing relay/%s' % name)
 
 # ----------------------------------- 3. nothing points outside this repo
 # Shapes first: a secret does not have to be a word somebody remembered to list.
