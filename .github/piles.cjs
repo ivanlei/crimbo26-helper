@@ -6,7 +6,10 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 	const page = await browser.newPage();
 	try {
 		page.setDefaultTimeout(3000);
-		await page.setContent('<div id="acc"><input id="accfilter"><p id="ehlbar"><button id="ehlrefresh">Refresh</button></p></div>');
+		if (scenario === 'diamonds' || scenario === 'names') {
+			await page.setContent('<div id="acc"><p><input id="accfilter"><button id="accclear">Clear</button></p>' +
+				'<div id="accfight"></div><div id="accpoi"></div><div id="accdig"></div></div>');
+		} else await page.setContent('<div id="acc"><input id="accfilter"><p id="ehlbar"><button id="ehlrefresh">Refresh</button></p></div>');
 		await page.evaluate(({ scenario, overrides }) => {
 			const prefs = { casts: false, enabled: false, skip: false, daily: 0,
 				perpile: 0, fallback: 0, charged: 0, ...overrides };
@@ -22,6 +25,27 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			const vein = { i: 20, t: 'Diamond', xy: '5, 5', h: 'vein' };
 			const veins = [vein, { i: 21, t: 'Diamond', xy: '6, 6', h: 'vein2' },
 				{ i: 22, t: 'Ruby', xy: '7, 7', h: 'vein3' }];
+			if (scenario === 'diamonds') {
+				veins[0].t = 'The Deep-Frozen Museum';
+				veins[1].t = 'The Calamitous Quarry';
+				const field = document.getElementById('accfilter');
+				field.addEventListener('input', () => {
+					window.visible = veins.filter(v => new RegExp(field.value).test(v.t)).map(v => v.h);
+				});
+				document.getElementById('accclear').onclick = () => { field.value = ''; };
+			}
+			if (scenario === 'names') {
+				window.ehlInitials = 'DON';
+				veins.splice(0, veins.length, ...[
+					['The Detestable Evil Restaurant', '-592, -609'],
+					['The Nasty Judgment Orphanage', '-574, -605'],
+					['The Detestable Oblivion Library', '-567, -615'],
+					['The Deep-Frozen Oblivion Nursery', '800, 800']
+				].map(([t, xy], i) => ({ i: 20 + i, t, xy, h: 'vein' + i })));
+				document.getElementById('accpoi').innerHTML = '<h3>Gem Vein</h3><ul>' +
+					veins.map(v => '<li><a data-i="' + v.i + '">' + v.t + '</a><span class="xy">' +
+						v.xy + '</span></li>').join('') + '</ul>';
+			}
 			if (scenario.startsWith('vein')) {
 				veins.length = 0;
 				const n = scenario === 'veinLong' ? 74 : scenario === 'veinSyncMixed' ? 28 : 5;
@@ -154,9 +178,96 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 				return new Response(blocked);
 			};
 		}, { scenario, overrides });
+		if (scenario === 'diamonds' || scenario === 'names') await page.addScriptTag({ path: 'relay/crimbo26_dist.js' });
 		await page.addScriptTag({ path: 'relay/crimbo26_mine.js' });
 		const ready = () => page.waitForFunction(() => !document.querySelector('#ehlminepilego').disabled);
 		await ready();
+		if (scenario === 'diamonds') {
+			const box = page.getByLabel('Filter diamonds');
+			const filter = page.locator('#accfilter');
+			const prior = 'Deep-Frozen|Ruby';
+			await filter.fill(prior);
+			await box.check();
+			const pattern = new RegExp(await filter.inputValue());
+			for (const prefix of ('Awful Bestial Calamitous Detestable Evil Fiendish Grody Horrible Insufferable ' +
+				'Junk Karmic Loathsome Malignant Nasty Obscene Pernicious Quiet Ruined Scary Terrible ' +
+				'Uninviting Vexatious Wretched').split(' ')) assert(pattern.test('The ' + prefix + ' Mine'), prefix);
+			assert.deepEqual(await page.evaluate(() => window.visible), ['vein2']);
+			await page.fill('#ehlmineveinn', '4');
+			await page.click('#ehlmineveingo');
+			await ready();
+			assert.deepEqual(await page.evaluate(() => window.calls), ['vein2', 'choice.php']);
+			await box.uncheck();
+			assert.equal(await filter.inputValue(), prior);
+			await box.check();
+			await filter.fill('Ruby');
+			assert.equal(await box.isChecked(), false);
+			await box.check();
+			await page.click('#accclear');
+			assert.equal(await box.isChecked(), false);
+			assert.equal(await filter.inputValue(), '');
+			assert.deepEqual(await page.evaluate(() => window.visible), ['vein', 'vein2', 'vein3']);
+			return;
+		}
+		if (scenario === 'names') {
+			const names = page.getByLabel('Filter names');
+			await page.getByLabel('Filter diamonds').check();
+			await page.getByLabel('Farthest veins first').check();
+			await names.check();
+			assert(await page.locator('#accpoi li').first().isHidden());
+			const mine = async budget => {
+				await page.fill('#ehlmineveinn', String(budget));
+				await page.click('#ehlmineveingo');
+				await ready();
+			};
+			await mine(4);
+			assert.deepEqual(await page.evaluate(() => window.calls),
+				['vein2', 'choice.php', 'vein1', 'choice.php']);
+			assert.deepEqual(await page.locator('.ehlroute li').allTextContents(), [
+				'The Detestable Oblivion Library at -567, -615 (836.5 away)',
+				'The Nasty Judgment Orphanage at -574, -605 (834.0 away)'
+			]);
+			await names.uncheck();
+			await mine(2);
+			assert.deepEqual(await page.evaluate(() => window.calls.slice(4)), ['vein0', 'choice.php']);
+			assert.equal(await page.locator('.ehlroute li').count(), 1);
+			// A room queued with Filter names off must drop out when it turns on.
+			await page.evaluate(() => {
+				window.c26acc().poi['Gem Vein'].push(
+					{ i: 31, t: 'The Detestable Evil Restaurant', xy: '7, 0', h: 'vein4' },
+					{ i: 32, t: 'The Nasty Judgment Orphanage', xy: '6, 0', h: 'vein5' },
+					{ i: 33, t: 'The Nasty Evil Restaurant', xy: '8, 0', h: 'vein6' });
+			});
+			await mine(2);
+			await names.check();
+			await mine(2);
+			assert.deepEqual(await page.evaluate(() => window.calls.slice(6)),
+				['vein6', 'choice.php', 'vein5', 'choice.php']);
+			return;
+		}
+		if (scenario === 'distance') {
+			await page.evaluate(() => {
+				const veins = window.c26acc().poi['Gem Vein'];
+				veins.splice(0, veins.length, ...['0, -1', '1, 1', '-574, -605', '-567, -615', '900, 0']
+					.map((xy, i) => ({ i: 20 + i, xy, h: 'vein' + i, t: i === 4 ? 'Ruby' : 'Diamond' })));
+			});
+			const order = page.getByLabel('Farthest veins first');
+			assert.equal(await order.isChecked(), false);
+			await page.fill('#accfilter', 'Diamond');
+			const mine = async budget => {
+				await page.fill('#ehlmineveinn', String(budget));
+				await page.click('#ehlmineveingo');
+				await ready();
+			};
+			await mine(2); // The near vein is first in game order.
+			await order.check();
+			await mine(2); // The farthest eligible vein jumps ahead of the queued ones.
+			await order.uncheck();
+			await mine(4); // Resume game order, skipping both completed veins.
+			assert.deepEqual(await page.evaluate(() => window.calls),
+				['vein0', 'choice.php', 'vein3', 'choice.php', 'vein1', 'choice.php', 'vein2', 'choice.php']);
+			return;
+		}
 		if (scenario === 'filter' || scenario === 'changedFilter') {
 			const mine = async (filter, budget) => {
 				await page.fill('#accfilter', filter);
@@ -231,6 +342,10 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 async function main() {
 	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 	try {
+		await run(browser, 'names');
+		console.log('PASS combined character initials, diamonds, distance ordering and confirmed pickups');
+		await run(browser, 'diamonds');
+		console.log('PASS diamond area prefixes, vein selection, filter restoration, edits and Clear');
 		for (const scenario of ['veinSyncRefresh', 'veinSyncLost', 'veinSyncRejected']) {
 			const result = await run(browser, scenario, {}, 2);
 			assert.deepEqual(result.metrics, ['12', '2', '6.00', '4,829', '380', '12.71'], scenario);
@@ -261,6 +376,8 @@ async function main() {
 			assert.match(uncertain.log, /unconfirmed/);
 		}
 		console.log('PASS vein inventory, five-turn hematite, 74 diamond turns, repeated forms and uncertain results');
+		await run(browser, 'distance');
+		console.log('PASS farthest matching vein first and return to game order across waves');
 		await run(browser, 'filter');
 		await run(browser, 'changedFilter');
 		console.log('PASS vein filter changes between waves and during a wave');

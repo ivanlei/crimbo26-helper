@@ -134,6 +134,10 @@
 #ehlminebar #ehlminegot { font-weight: 600; color: var(--teal); margin: 0 0 0 auto; }
 #ehlminebar #ehlminelog, #ehlminebar #ehlminereslog { color: var(--muted); }
 #ehlminebar.ehlactive #ehlminelog { color: var(--ink); }
+#ehlminebar .ehlroute ol {
+	max-height: 12em; overflow: auto; margin: 0 15px 10px; padding-left: 3em;
+	font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
 #ehlminebar .ehlsettings { border-top: 1px solid var(--rule); background: #fbfcfc; }
 #ehlminebar summary { list-style: none; font-size: 13px; cursor: pointer; padding: 9px 15px; }
 #ehlminebar summary::-webkit-details-marker { display: none; }

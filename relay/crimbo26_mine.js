@@ -74,6 +74,8 @@ var LOG_ID = 'ehlminelog';
 var STOP_ID = 'ehlminestop';
 var ELEM_ID = 'ehlmineelem';
 var ELEM_KEY = 'c26mineelem';
+var VEIN_ORDER_KEY = 'c26mineveinfar';
+var veinOrderBox, veinRoute, veinRows;
 var RES_ID = 'ehlmineres';
 var RES_LOG_ID = 'ehlminereslog';
 
@@ -131,9 +133,7 @@ var JOBS = {
 		button: /\bmine\b.*\bvein\b/i,
 		// A turn apiece, said by the button; see COST.
 		units: function (label) { var m = COST.exec(label); return m ? +m[1] : 1; },
-		// The list's own order, which is by zone name. A point of interest is
-		// reached by its coordinates and not walked to, so for a vein no order
-		// is cheaper than any other and the list's own is the least surprising.
+		// Start in the game's order unless the player opted into distance sorting.
 		farthest: false,
 		elements: false,
 		// THE FILTER BOX NARROWS THIS ONE. A vein's row names the kind of vein
@@ -192,6 +192,7 @@ var turns = {};
 var elem = '';
 try {
 	elem = localStorage.getItem(ELEM_KEY) || '';
+	JOBS.vein.farthest = localStorage.getItem(VEIN_ORDER_KEY) === '1';
 } catch (e) {}
 Object.keys(JOBS).forEach(function (k) {
 	tried[k] = {};
@@ -353,6 +354,15 @@ function filterText() {
 	return box ? (box.value || '').trim() : '';
 }
 
+function nameFilter() {
+	var box = document.getElementById('ehlname');
+	return box && box.checked ? box : null;
+}
+
+function veinFilterKey() {
+	return (nameFilter() ? '1' : '0') + filterText();
+}
+
 function pageFilter() {
 	var raw = filterText();
 	if (!raw) return null;
@@ -386,6 +396,7 @@ function points(job) {
 	var acc = typeof window.c26acc === 'function' ? window.c26acc() : null;
 	if (!acc || !acc.poi) return null;
 	var f = job.filtered ? pageFilter() : null;
+	var names = job.filtered && nameFilter();
 	var out = [];
 	Object.keys(acc.poi).forEach(function (k) {
 		if (!job.group.test(k)) return;
@@ -398,6 +409,7 @@ function points(job) {
 		(acc.poi[k] || []).forEach(function (e) {
 			if (!e || !e.h) return;
 			if (f && !f.test(e.t + ' ' + e.xy)) return;
+			if (names && !names.ehlMatches(e.t)) return;
 			// Keep the group even under "Any element", without editing the game's data.
 			out.push(pile ? Object.assign({}, e, { kind: pile[1].toLowerCase() }) : e);
 		});
@@ -696,7 +708,7 @@ function drawStatus() {
 		var go = document.getElementById(goId(k));
 		if (!go) return;
 		go.textContent = running && running.name === k ? 'Working…'
-			: k === 'vein' ? 'Mine veins' + (pageFilter() ? ' · filtered' : '') : 'Take piles';
+			: k === 'vein' ? 'Mine veins' + (pageFilter() || nameFilter() ? ' · filtered' : '') : 'Take piles';
 		var box = document.getElementById(boxId(k));
 		if (box) box.disabled = busy();
 		// BOTH buttons go dead while either runs. One loop at a time: they
@@ -707,6 +719,7 @@ function drawStatus() {
 	});
 	var sel = document.getElementById(ELEM_ID);
 	if (sel) sel.disabled = busy();
+	if (veinOrderBox) veinOrderBox.disabled = busy();
 	var res = document.getElementById(RES_ID);
 	if (res) {
 		res.disabled = busy() || !resistanceTarget();
@@ -733,7 +746,9 @@ function goLabel(k) {
 	var n = turns[k], t = n + ' ' + plural(n, 'turn');
 	if (k === 'vein') {
 		var f = JOBS.vein.filtered ? pageFilter() : null;
-		return 'Mine ' + t + ' of veins' + (f ? ' matching ' + quoted(f.text) : '');
+		return 'Mine ' + t + ' of veins' + (f ? ' matching ' + quoted(f.text) : '')
+			+ (nameFilter() ? ' with matching initials' : '')
+			+ (JOBS.vein.farthest ? ', farthest from the entrance first' : '');
 	}
 	return 'Take ' + t + ' of ' + (elem ? elem + ' ' : '') + 'piles';
 }
@@ -927,6 +942,10 @@ async function settledVein(e, before, cost, text, submitted) {
 		});
 		// Never add the same reward from both inventory and page text.
 		if (gained || collect(text)) {
+			var distance = far(e);
+			node(veinRows, 'li', '', e.t + ' at ' + e.xy
+				+ (distance >= 0 ? ' (' + distance.toFixed(1) + ' away)' : ''));
+			veinRoute.hidden = false;
 			await countPoint(used || cost);
 			return true;
 		}
@@ -1042,15 +1061,21 @@ function releaseQueue(k) {
 
 async function start(k) {
 	if (busy() || (k === 'pile' && editing)) return;
+	var names = k === 'vein' && nameFilter();
+	if (names && typeof names.ehlMatches !== 'function') {
+		return stop('Reload the labyrinth to synchronize Filter names before mining');
+	}
+	veinRoute.hidden = true;
+	veinRows.textContent = '';
 	skipped = 0;
 	got = {};
 	savedWave = {};
 	waveKey = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 	retried = null;
 	var job = JOBS[k];
-	if (job.filtered && filterText() !== veinFilter) {
+	if (job.filtered && veinFilterKey() !== veinFilter) {
 		releaseQueue(k);
-		veinFilter = filterText();
+		veinFilter = veinFilterKey();
 	}
 	var all = refill(job);
 	if (all === null) {
@@ -1082,7 +1107,7 @@ async function step() {
 		return stop('');
 	}
 	// Finish any room already opened, then require a new click for a new filter.
-	if (job.filtered && filterText() !== veinFilter) {
+	if (job.filtered && veinFilterKey() !== veinFilter) {
 		return stop('vein filter changed · press Mine veins to use the new filter');
 	}
 	if (gone >= MAX_GONE[job.name]) {
@@ -1099,7 +1124,8 @@ async function step() {
 			var none = job.filtered ? pageFilter() : null;
 			return stop('no ' + (job.elements && elem ? elem + ' ' : '')
 				+ plural(2, job.name)
-				+ (none ? ' match ' + quoted(none.text) : ' left'));
+				+ (job.filtered && nameFilter() ? ' match the active filters'
+					: none ? ' match ' + quoted(none.text) : ' left'));
 		}
 	}
 
@@ -1195,9 +1221,7 @@ function addJob(b, k) {
 	var label = document.createElement('label');
 	label.htmlFor = boxId(k);
 	label.title = k === 'vein'
-		? 'How many adventures to spend mining Gem Veins, one after the next, '
-			+ 'in the order the list has them. With the Filter box above in '
-			+ 'use, only the veins it leaves on screen are mined'
+		? 'How many adventures to spend mining Gem Veins that match the Filter box above'
 		: 'How many adventures to spend taking Gem Piles, farthest from the '
 			+ 'entrance first. Check the resistance settings below before starting.';
 	var box = document.createElement('input');
@@ -1223,6 +1247,24 @@ function addJob(b, k) {
 	go.textContent = goLabel(k);
 	go.addEventListener('click', function () { start(k); });
 	b.appendChild(go);
+}
+
+function addVeinOrder(parent) {
+	var label = node(parent, 'label');
+	label.title = 'Mine matching veins by straight-line distance from the entrance, starting with the farthest.';
+	veinOrderBox = node(label, 'input');
+	veinOrderBox.type = 'checkbox';
+	veinOrderBox.id = 'ehlmineveinfar';
+	veinOrderBox.checked = JOBS.vein.farthest;
+	veinOrderBox.addEventListener('change', function () {
+		// Rebuild from the live list on the next wave, including when switching
+		// back to game order. Keep completed pickups marked as tried.
+		releaseQueue('vein');
+		JOBS.vein.farthest = veinOrderBox.checked;
+		try { localStorage.setItem(VEIN_ORDER_KEY, veinOrderBox.checked ? '1' : ''); } catch (e) {}
+		drawStatus();
+	});
+	label.appendChild(document.createTextNode(' Farthest veins first'));
 }
 
 // WHICH ELEMENT, and "Any" for all five. A menu rather than five checkboxes:
@@ -1341,6 +1383,7 @@ function build() {
 	addJob(piles, 'pile');
 	var veins = node(actions, 'div', 'ehlveins');
 	addJob(veins, 'vein');
+	addVeinOrder(veins);
 	addResistance(actions);
 	var status = node(b, 'div', 'ehlprogress');
 
@@ -1366,6 +1409,10 @@ function build() {
 	gotEl.id = GOT_ID;
 	gotEl.className = 'c26status';
 	status.appendChild(gotEl);
+	veinRoute = node(b, 'details', 'ehlroute');
+	veinRoute.hidden = true;
+	node(veinRoute, 'summary', '', 'Veins mined this wave');
+	veinRows = node(veinRoute, 'ol');
 	addShop(b);
 
 	// The rooms arrive from a fetch that is normally still out at this point,
@@ -1377,6 +1424,8 @@ function build() {
 	// said a moment ago. The page has its own listener on this box and both
 	// run; this one redraws nothing but our own row. Reading the box on every
 	// draw rather than remembering it is what keeps the two in step.
+	var names = document.getElementById('ehlname');
+	if (names) names.addEventListener('change', drawStatus);
 	var fbox = document.getElementById('accfilter');
 	if (fbox) fbox.addEventListener('input', function () { drawStatus(); });
 
