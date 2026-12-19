@@ -61,9 +61,14 @@ until rollover. On first use each day the helper looks for recognizable pile
 and vein encounters with gem rewards in today's session log. It counts one
 adventure per matching logged encounter. Missing or differently formatted
 entries can leave this starting total incomplete. After that, only runs
-through the helper update the totals. If the daily counter is unavailable,
-the wave still counts locally and the helper never repeats a pickup to fix
-the counter.
+through the helper update the totals.
+
+On the first reload after upgrading from text-only vein tracking, the helper
+checks today's log once. It restores rewards followed by a recorded turn
+with unchanged gem counts. Without those preference messages, the logged
+totals serve as a lower bound. The repair preserves existing gains and
+doesn't add the same adventures twice. Missing log entries can limit recovery.
+The helper never repeats a pickup to fix the counter.
 
 The layout uses the palette and typography tools from `es-3581100/math-by-design`.
 The panel uses local fonts and inline gem icons without external requests.
@@ -122,6 +127,12 @@ Already bought potions and spent MP cannot be undone. **Stop** lets a
 resistance request already underway finish, then prevents the next pickup.
 
 ### How pickups are counted
+
+For veins the relay compares local inventory for all six Hell gems before
+and after each action. A confirmed gain counts once even if the mining form
+reappears. An explicit gem receipt can also confirm a gain. If neither is
+available after submitting a choice, the relay rechecks local inventory once
+before stopping. Mining never triggers buffs or purchases.
 
 The relay checks KoLmafia's local inventory for the gem matching the pile,
 including when you choose **Any element**. If the pickup form reappears
@@ -242,8 +253,8 @@ and statistics relay scripts, and checks for unexpected external references. Nee
 For the optional browser regression test, install Playwright and its Chromium
 browser and run `node .github/piles.cjs` from the repository root. The test
 uses simulated relay responses and requires no game account. It covers
-pickups, resistance recovery, wave resets, weighted daily averages and
-statistic failures.
+pile and vein pickups, repeated forms, delayed rewards, resistance recovery,
+wave resets, weighted daily averages and statistics failures.
 
 To test the cast loop on Linux, run
 `python3 .github/casts.py /path/to/KoLmafia` with an executable or jar.

@@ -22,8 +22,18 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			const vein = { i: 20, t: 'Diamond', xy: '5, 5', h: 'vein' };
 			const veins = [vein, { i: 21, t: 'Diamond', xy: '6, 6', h: 'vein2' },
 				{ i: 22, t: 'Ruby', xy: '7, 7', h: 'vein3' }];
+			if (scenario.startsWith('vein')) {
+				veins.length = 0;
+				const n = scenario === 'veinLong' ? 74 : 5;
+				for (let i = 0; i < n; i++) veins.push({ i: 50 + i, t: 'A Gem Vein', xy: i + ', 2', h: 'vein' + i });
+			}
 			window.c26acc = () => ({ poi: { [title]: points, 'Gem Vein': veins } });
 			const day = { day: 555, adv: 0, diamond: 0, ruby: 0, sapphire: 0, emerald: 0, hematite: 0, amethyst: 0 };
+			if (scenario === 'veinFive') Object.assign(day, { adv: 373, ruby: 4608, sapphire: 1346,
+				emerald: 9860, hematite: 4794, amethyst: 5424 });
+			const stock = { diamond: 320, ruby: 13, sapphire: 24, emerald: 8, hematite: 4794, amethyst: 42 };
+			let late = false;
+			const mine = button => button.replace('Pick them Up (1)', 'Mine the Vein (1 Adventure)');
 			const timeout = window.setTimeout;
 			window.setTimeout = (fn, ms) => timeout(fn, ms === 900 ? 10 : ms);
 			const room = '<b>A ' + title + '</b>You find a pile of ' +
@@ -42,6 +52,11 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			window.fetch = async (url, init) => {
 				if (url === '/crimbo26_stats.ash') {
 					const fields = Object.fromEntries(init.body);
+					if (fields.op === 'inventory') {
+						const snap = { ...stock, turns: 500 + used, adventures: 150 - used };
+						if (late) { stock.diamond += 5; late = false; }
+						return Response.json(snap);
+					}
 					if (fields.op === 'add') {
 						if (scenario === 'spookyStatsFail') return new Response('', { status: 500 });
 						for (const key in day) if (key !== 'day') day[key] += Number(fields[key]);
@@ -73,6 +88,23 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('Left');
 				}
 				if (url === 'choice.php') {
+					if (scenario.startsWith('vein')) {
+						if (scenario === 'veinEmpty') return new Response(mine(button));
+						used++;
+						if (scenario === 'veinFive') {
+							stock.hematite += [6, 4, 5, 3, 5][used - 1];
+							return new Response('You acquire <span>some gems</span>');
+						}
+						if (scenario === 'veinLong') {
+							stock.diamond += used % 2 ? 4 : 5;
+							return new Response(used % 2 ? mine(button) : 'Back to the labyrinth');
+						}
+						if (scenario === 'veinOnlyTurn') return new Response('You acquire an effect: Lucky');
+						if (scenario === 'veinLate') { late = true; return new Response('Done'); }
+						stock.diamond += 4;
+						stock.ruby += 2;
+						return new Response(mine(button) + 'You acquire Hell diamond (4) You acquire 2 Hell rubies');
+					}
 					if (current === 'vein' && scenario === 'changedFilter') {
 						document.getElementById('accfilter').value = 'Ruby';
 					}
@@ -91,6 +123,12 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 					return new Response('You acquire an item: Hell emerald');
 				}
 				current = url;
+				if (scenario === 'veinAuto') {
+					stock.diamond += 4;
+					used++;
+					return new Response(mine(button));
+				}
+				if (scenario.startsWith('vein')) return new Response(mine(button));
 				if (url.startsWith('vein')) return new Response(button.replace('Pick them Up (1)', 'Mine the Vein (2 Adventures)'));
 				if (scenario === 'spookyAuto' && boosted) gain();
 				if (scenario === 'other') return new Response('<input name="whichchoice" value="999">');
@@ -129,8 +167,9 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			await page.click('#ehlshop button');
 			await ready();
 		}
-		await page.fill('#ehlminepilen', String(turns));
-		await page.click('#ehlminepilego');
+		const job = scenario.startsWith('vein') ? 'vein' : 'pile';
+		await page.fill('#ehlmine' + job + 'n', String(turns));
+		await page.click('#ehlmine' + job + 'go');
 		await ready();
 		const metrics = () => page.evaluate(() =>
 			['ehlwavetotal', 'ehlwaveadv', 'ehlwaveavg', 'ehldaytotal', 'ehldayadv', 'ehldayavg']
@@ -146,6 +185,7 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 			assert.equal(await page.textContent('#ehldaydiamond'), '7');
 		}
 		return { calls: await page.evaluate(() => window.calls), metrics: await metrics(),
+			diamonds: await page.textContent('#ehldaydiamond'), hematite: await page.textContent('#ehldayhematite'),
 			got: await page.textContent('#ehlminegot'), log: await page.textContent('#ehlminelog') };
 	} finally {
 		await page.close();
@@ -155,6 +195,28 @@ async function run(browser, scenario, overrides = {}, turns = 1) {
 async function main() {
 	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 	try {
+		const five = await run(browser, 'veinFive', {}, 5);
+		assert.deepEqual(five.metrics, ['23', '5', '4.60', '26,055', '378', '68.93']);
+		assert.equal(five.hematite, '4,817');
+		const long = await run(browser, 'veinLong', { casts: true, enabled: true, perpile: 100, daily: 500 }, 74);
+		assert.deepEqual(long.metrics, ['333', '74', '4.50', '333', '74', '4.50']);
+		assert.equal(long.diamonds, '333');
+		assert.equal(long.calls.filter(c => c === 'choice.php').length, 74);
+		assert.equal(long.calls.filter(Array.isArray).length, 0);
+		const both = await run(browser, 'veinBoth');
+		assert.deepEqual(both.metrics, ['6', '1', '6.00', '6', '1', '6.00']);
+		assert.equal(both.diamonds, '4');
+		const auto = await run(browser, 'veinAuto');
+		assert.deepEqual(auto.calls, ['vein0']);
+		assert.equal(auto.diamonds, '4');
+		assert.equal((await run(browser, 'veinLate')).diamonds, '5');
+		for (const scenario of ['veinOnlyTurn', 'veinEmpty']) {
+			const uncertain = await run(browser, scenario, {}, 5);
+			assert.deepEqual(uncertain.calls, ['vein0', 'choice.php']);
+			assert.equal(uncertain.metrics[1], scenario === 'veinOnlyTurn' ? '1' : '0');
+			assert.match(uncertain.log, /unconfirmed/);
+		}
+		console.log('PASS vein inventory, five-turn hematite, 74 diamond turns, repeated forms and uncertain results');
 		await run(browser, 'filter');
 		await run(browser, 'changedFilter');
 		console.log('PASS vein filter changes between waves and during a wave');
