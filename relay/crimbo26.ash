@@ -137,7 +137,8 @@ void main() {
 	// the second, neither being on it.
 	page = page.replace_string("</body>",
 		"<script type=\"text/javascript\">window.ehlInitials = "
-		+ ehlJsonQuoted(start.to_upper_case()) + ";</script>\n"
+		+ ehlJsonQuoted(start.to_upper_case()) + ";window.ehlResPwd = "
+		+ ehlJsonQuoted(my_hash()) + ";</script>\n"
 		+ ehlScriptTag(page.to_string(), "crimbo26_dist.js")
 		+ ehlScriptTag(page.to_string(), "crimbo26_mine.js") + "</body>");
 

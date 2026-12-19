@@ -7,7 +7,7 @@
    window.
 
    The gap is tighter than that row's 1.25em because this one carries more: two
-   number boxes, two buttons, the element menu and Stop. At 1.25em apiece they
+   number boxes, gathering buttons, the element menu, gear and Stop. At 1.25em they
    wrapped to three lines on a tablet in portrait.
 
    A file of its own because the script is: the miner can be dropped without
@@ -29,7 +29,8 @@
 /* THE STATUS WORDS ARE THE ONE THING THAT WRAPS. They are a sentence -- what is
    being worked on, or why it stopped -- and holding a sentence on one line on a
    narrow window pushes the end of it off the side of the page. */
-#acc #ehlminelog { white-space: normal; }
+#acc #ehlminelog, #acc #ehlminereslog { white-space: normal; }
+#acc #ehlminereslog:empty { display: none; }
 
 /* What came out, under the row. Its own line, and it may be long -- every gem
    named with its count -- so it wraps like the prose it is. */

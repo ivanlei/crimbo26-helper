@@ -1,32 +1,55 @@
 # Endless Hell Labyrinth helper
 
 A [KoLmafia](https://github.com/kolmafia/kolmafia) relay override for Crimbo
-2026's Endless Hell Labyrinth (`crimbo26.php`). It adds two things to the
-page's **Accessible Mode** list view:
+2026's Endless Hell Labyrinth (`crimbo26.php`). In **Accessible Mode** you can
 
-- **how far away every room is**, with the list sortable by distance, grouped
-  into sheets, and a filter for zones whose name matches your own;
-- **two buttons that work down the Gem Veins or the Gem Piles for you**, a
-  given number of turns at a time, instead of four clicks and two page loads
-  per adventure.
+- **Sort rooms by distance**, group them into sheets and filter for zones
+  whose name matches your own.
+- **Equip resistance gear** for one element or all five with KoLmafia's Maximizer.
+- **Mine Gem Veins or take Gem Piles** for a given number of turns.
 
 Nothing here touches Map Mode, and nothing changes the game's own page except
 by adding a row of controls and a few colours to the list.
 
 ## Installing
 
-Drop the five files into your KoLmafia `relay/` folder:
+Run this once in KoLmafia's graphical CLI (gCLI).
+
+```text
+git checkout sticky-ricky-01/crimbo26-helper
+```
+
+To update an existing Git installation, run
+
+```text
+git update sticky-ricky-01-crimbo26-helper
+```
+
+Reload the labyrinth page after installing or updating. For a manual
+installation, copy all six files into KoLmafia's `relay/` folder.
 
 ```
 relay/crimbo26.ash
+relay/crimbo26_res.ash
 relay/crimbo26_dist.js
 relay/crimbo26_dist.css
 relay/crimbo26_mine.js
 relay/crimbo26_mine.css
 ```
 
-`crimbo26.ash` is self-contained — it imports nothing, so there is nothing to
-put in `scripts/`. Reload the labyrinth page after installing or updating.
+Both ASH files are self-contained. Nothing goes in `scripts/`.
+
+## Equipping elemental resistance
+
+Choose a pile element, then click **Maximize Cold res** (or the equivalent
+for your element). **Any element** gives you **Maximize all res**, which
+maximizes the sum of Hot, Cold, Spooky, Stench and Sleaze resistance. That
+can leave some elements with little protection.
+
+The button changes equipment immediately and shows all five resistance
+levels. **Your new gear stays equipped.** Changing the menu alone leaves
+your gear alone. Click **Take** separately when you are ready to spend turns.
+If a pile was skipped for missing protection, you can retry it after maximizing.
 
 ## What the distance half does
 
@@ -75,12 +98,9 @@ which piles, off each pile's own title rather than off its row.
 the pile groups the page is actually showing rather than from a list in the
 code.
 
-**A pile you have no protection for is skipped, and the game decides.** A pile
-of hot gems says "You're going to need some hot protection to pick them up" and
-states no number, and a relay asset cannot ask KoLmafia for your resistances.
-So the test is the one used for everything else here: ask for the pile, and if
-the game does not offer the button, leave it. A pass costs no adventure — the
-turn goes on the button, not on the asking.
+**The game decides whether you have enough protection.** The pile page gives
+no numeric threshold. The helper still checks each pile for the pickup button
+and skips it without spending a turn when the button is missing.
 
 ### What keeps it from doing something stupid
 
@@ -126,8 +146,8 @@ over.
 python3 .github/check.py
 ```
 
-Parses every JavaScript file, confirms every asset the override asks for
-exists, and confirms nothing in the tree points outside this repository. Needs
+Parses every JavaScript file, checks for the page assets and the Maximizer
+relay script, and checks for unexpected external references. Needs
 `node` on the path.
 
 ## Licence

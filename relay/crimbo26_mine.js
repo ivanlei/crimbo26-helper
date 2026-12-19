@@ -58,8 +58,7 @@
 // "You find a pile of Hell rubies, just sitting out exposed to the elements.
 // You're going to need some hot protection to pick them up," and the game is
 // the thing that decides whether you have enough -- there is no number on the
-// page to compare against, and the player's resistances are not something a
-// static asset can ask KoLmafia for anyway. So the test is the same test as
+// page to compare against, even after maximizing. The test is the same test as
 // for everything else here: ask for the pile, and if KoL does not offer the
 // button, leave it alone. Nothing is spent either way: the adventure goes on
 // the button, not on the asking, so a pile passed over costs only the request.
@@ -82,6 +81,8 @@ var LOG_ID = 'ehlminelog';
 var STOP_ID = 'ehlminestop';
 var ELEM_ID = 'ehlmineelem';
 var ELEM_KEY = 'c26mineelem';
+var RES_ID = 'ehlmineres';
+var RES_LOG_ID = 'ehlminereslog';
 
 // Between one point and the next. The two requests a point takes are the two a
 // click takes, so the only thing that makes a loop different from a player is
@@ -189,6 +190,9 @@ var JOBS = {
 };
 
 var running = null;    // the job in hand, or null
+var pendingPoint = false;  // Stop can be pressed while a request is in flight
+var maximizing = false;
+var skippedPiles = [];     // protection may change when the player changes gear
 var timer = 0;
 var want = 0;          // units asked for
 var spent = 0;         // units used
@@ -478,8 +482,16 @@ function drawStatus() {
 		// BOTH buttons go dead while either runs. One loop at a time: they
 		// share the queue, the counters and the totals line, and two at once
 		// would interleave into nonsense.
-		go.disabled = !!running;
+		go.disabled = busy();
 	});
+	var sel = document.getElementById(ELEM_ID);
+	if (sel) sel.disabled = busy();
+	var res = document.getElementById(RES_ID);
+	if (res) {
+		res.disabled = busy() || !resistanceTarget();
+		res.textContent = maximizing ? 'Equipping…'
+			: 'Maximize ' + (elem || 'all') + ' res';
+	}
 	var stop = document.getElementById(STOP_ID);
 	if (stop) stop.style.display = running ? '' : 'none';
 }
@@ -505,6 +517,8 @@ function goLabel(k) {
 
 // ---------------------------------------------------------------- the loop
 
+function busy() { return !!running || pendingPoint || maximizing; }
+
 function stop(why) {
 	running = null;
 	if (timer) { clearTimeout(timer); timer = 0; }
@@ -517,12 +531,11 @@ function stop(why) {
 // one does not throw away points this one has already marked as tried -- they
 // would then never be offered again, which a single shared queue did.
 //
-// A point already taken is spent, a point found gone is gone, and neither is
-// worth a request a second time -- while a point
-// dug since the last run is not in `tried` and so is picked up by the refill
-// below. Only the run's own counters start again.
+// A refill adds newly dug rooms. Changing the element releases unvisited
+// piles, and maximizing makes skipped piles eligible again. Neither operation
+// releases a pile that was already collected.
 function start(k) {
-	if (running) return;
+	if (busy()) return;
 	var job = JOBS[k];
 	var all = refill(job);
 	if (all === null) {
@@ -568,6 +581,7 @@ function step() {
 	}
 
 	var e = queues[job.name].shift();
+	pendingPoint = true;
 	where = e.t + ' at ' + e.xy;
 	drawStatus();
 
@@ -592,6 +606,7 @@ function step() {
 					+ c + ' instead of a ' + job.name + ' — answer it in the '
 					+ 'game before running this again');
 			}
+			if (job.elements) skippedPiles.push(e.i);
 			gone++;
 			drawStatus();
 			timer = setTimeout(step, PAUSE_MS);
@@ -636,6 +651,9 @@ function step() {
 		});
 	}).catch(function (err) {
 		stop('stopped on an error: ' + (err && err.message ? err.message : err));
+	}).finally(function () {
+		pendingPoint = false;
+		if (!running) drawStatus();
 	});
 }
 
@@ -716,6 +734,10 @@ function addElements(b) {
 	sel.id = ELEM_ID;
 	sel.title = 'Take only piles of one element, or Any for all of them';
 	sel.addEventListener('change', function () {
+		// Refill marks even unvisited piles as tried. Release only those
+		// entries so a resumed run matches the newly selected resistance.
+		queues.pile.forEach(function (e) { delete tried.pile[e.i]; });
+		queues.pile = [];
 		elem = sel.value;
 		try { localStorage.setItem(ELEM_KEY, elem); } catch (e) {}
 		drawStatus();
@@ -746,6 +768,64 @@ function fillElements() {
 	drawStatus();
 }
 
+function resistanceTarget() {
+	if (!elem) return 'elemental';
+	return /^(hot|cold|spooky|stench|sleaze)$/i.test(elem) ? elem.toLowerCase() : '';
+}
+
+async function equipResistance() {
+	var target = resistanceTarget();
+	if (busy() || !target) return;
+	var log = document.getElementById(RES_LOG_ID);
+	var pwd = window.ehlResPwd;
+	if (!pwd) {
+		log.textContent = 'Reload the labyrinth to refresh your session.';
+		return;
+	}
+	maximizing = true;
+	log.textContent = 'Maximizing ' + target + ' resistance…';
+	drawStatus();
+	try {
+		var reply = await fetch('/crimbo26_res.ash', {
+			method: 'POST',
+			credentials: 'same-origin',
+			redirect: 'error',
+			body: new URLSearchParams({ pwd: pwd, target: target })
+		});
+		if (!reply.ok) throw new Error('HTTP ' + reply.status);
+		var result = (await reply.text()).trim();
+		if (!result.startsWith('OK ')) {
+			log.textContent = result && result.length < 120 && !result.includes('<')
+				? result : 'Unexpected Maximizer reply. Check the gCLI.';
+			return;
+		}
+		log.textContent = 'Resistance levels · ' + result.slice(3);
+		skippedPiles.forEach(function (id) { delete tried.pile[id]; });
+		skippedPiles = [];
+	} catch (err) {
+		log.textContent = 'Cannot confirm the gear change. Check equipment and the gCLI. '
+			+ err.message;
+	} finally {
+		maximizing = false;
+		drawStatus();
+	}
+}
+
+function addResistance(b) {
+	var btn = document.createElement('button');
+	btn.id = RES_ID;
+	btn.type = 'button';
+	btn.title = 'Equip gear for the selected resistance. Any element maximizes the sum '
+		+ 'of all five. Gear stays equipped. No piles are taken.';
+	btn.addEventListener('click', equipResistance);
+	b.appendChild(btn);
+	var log = document.createElement('span');
+	log.id = RES_LOG_ID;
+	log.className = 'c26status';
+	log.setAttribute('role', 'status');
+	b.appendChild(log);
+}
+
 function build() {
 	var b = bar();
 	if (!b || document.getElementById(goId('vein'))) return;
@@ -753,6 +833,7 @@ function build() {
 	addJob(b, 'vein');
 	addJob(b, 'pile');
 	addElements(b);
+	addResistance(b);
 
 	var halt = document.createElement('button');
 	halt.id = STOP_ID;
