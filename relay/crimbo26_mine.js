@@ -54,16 +54,9 @@
 // say it does the job, and only then is anything submitted. A point that has
 // gone quiet is skipped and costs nothing.
 //
-// THAT IS ALSO HOW A PILE YOU CANNOT TAKE IS SKIPPED. A pile of hot gems reads
-// "You find a pile of Hell rubies, just sitting out exposed to the elements.
-// You're going to need some hot protection to pick them up," and the game is
-// the thing that decides whether you have enough -- there is no number on the
-// page to compare against, even after maximizing. The test is the same test as
-// for everything else here: ask for the pile, and if KoL does not offer the
-// button, leave it alone. Nothing is spent either way: the adventure goes on
-// the button, not on the asking, so a pile passed over costs only the request.
-// Picking one up has never cost HP in a logged run, so there is no damage to
-// guard against -- the protection gates the gems rather than softening a blow.
+// A blocked pile can show a disabled button with a numeric requirement
+// or repeat the form after submission. Only the blocked-pile handler can
+// request optional buffs. The regular pickup path never shops.
 //
 // AND IT STOPS AT THE FIRST THING IT DOES NOT UNDERSTAND, which on this page
 // is not caution for its own sake. Visiting a point of interest puts you IN a
@@ -263,7 +256,7 @@ function action(doc, job) {
 		which = f.querySelector('input[name="whichchoice"]');
 		opt = f.querySelector('input[name="option"]');
 		btn = f.querySelector('input[type="submit"], button');
-		if (!which || !opt || !btn) continue;
+		if (!which || !opt || !btn || btn.disabled || btn.hasAttribute('disable')) continue;
 		label = (btn.value || btn.textContent || '').trim();
 		if (!job.button.test(label)) continue;
 		var pw = f.querySelector('input[name="pwd"]');
@@ -482,7 +475,7 @@ function drawStatus() {
 		// BOTH buttons go dead while either runs. One loop at a time: they
 		// share the queue, the counters and the totals line, and two at once
 		// would interleave into nonsense.
-		go.disabled = busy();
+		go.disabled = busy() || (k === 'pile' && editing);
 	});
 	var sel = document.getElementById(ELEM_ID);
 	if (sel) sel.disabled = busy();
@@ -492,6 +485,12 @@ function drawStatus() {
 		res.textContent = maximizing ? 'Equipping…'
 			: 'Maximize ' + (elem || 'all') + ' res';
 	}
+	if (settingsRow) {
+		settingsRow.disabled = busy();
+		saveButton.disabled = !editing;
+	}
+	if (log && skipped) log.appendChild(document.createTextNode(
+		' · ' + skipped + ' blocked ' + plural(skipped, 'pile') + ' skipped'));
 	var stop = document.getElementById(STOP_ID);
 	if (stop) stop.style.display = running ? '' : 'none';
 }
@@ -515,9 +514,181 @@ function goLabel(k) {
 	return 'Take ' + t + ' of ' + (elem ? elem + ' ' : '') + 'piles';
 }
 
+// ------------------------------------------------------- blocked Gem Piles
+var options = null, editing = false, saving = false;
+var controls = {}, settingsRow, shopLog, saveButton;
+var skipped = 0, retried = null;
+
+async function shopRequest(op, fields) {
+	if (!window.ehlResPwd) throw new Error('Reload the labyrinth for a fresh session.');
+	var r = await fetch('/crimbo26_shop.ash', {
+		method: 'POST', credentials: 'same-origin', redirect: 'error',
+		body: new URLSearchParams(Object.assign({ op: op, pwd: window.ehlResPwd }, fields))
+	});
+	if (!r.ok) throw new Error('Resistance helper HTTP ' + r.status);
+	var data = await r.json();
+	if (data.state === 'error') {
+		if (op === 'boost') showShop(data);
+		throw new Error(data.message);
+	}
+	if (!['ready', 'blocked', 'settings'].includes(data.state)) {
+		throw new Error('Invalid response. Check Mafia and reload the labyrinth.');
+	}
+	return data;
+}
+
+function showShop(data) {
+	shopLog.textContent = (data.message ? data.message + ' · ' : '')
+		+ (data.charged < 0 ? 'Check _crimbo26MallSpent' : data.charged + ' Meat counted today');
+}
+
+function readControls() {
+	var fields = {};
+	Object.keys(controls).forEach(function (key) {
+		var input = controls[key];
+		fields[key] = input.type === 'checkbox' ? input.checked : input.value;
+	});
+	return fields;
+}
+
+async function syncShop(op) {
+	if (busy()) return;
+	saving = true;
+	drawStatus();
+	try {
+		var data = await shopRequest(op, op === 'save' ? readControls() : {});
+		if (data.state !== 'settings') throw new Error('Settings were not confirmed.');
+		options = data;
+		Object.keys(controls).forEach(function (key) {
+			var input = controls[key];
+			if (input.type === 'checkbox') input.checked = data[key] === true;
+			else input.value = data[key];
+		});
+		editing = false;
+		showShop(data);
+	} catch (err) {
+		shopLog.textContent = err.message + (options ? '' : ' · Automatic recovery off');
+	} finally {
+		saving = false;
+		drawStatus();
+	}
+}
+
+function addShop(b) {
+	var row = document.createElement('fieldset');
+	row.id = 'ehlshop';
+	settingsRow = row;
+	var legend = document.createElement('legend');
+	legend.textContent = 'When a pile needs more resistance';
+	row.appendChild(legend);
+	function field(key, label, hint, max) {
+		var wrap = document.createElement('label');
+		var input = document.createElement('input');
+		input.id = 'ehlshop' + key;
+		input.type = max ? 'number' : 'checkbox';
+		if (max) {
+			input.min = '0';
+			input.max = String(max);
+			input.value = '0';
+			wrap.appendChild(document.createTextNode(label + ' '));
+		}
+		wrap.title = hint;
+		wrap.appendChild(input);
+		if (!max) wrap.appendChild(document.createTextNode(' ' + label));
+		row.appendChild(wrap);
+		controls[key] = input;
+	}
+	field('casts', 'Cast buffs first', 'Use current MP for eligible Maximizer spells.');
+	field('enabled', 'Buy & use potions (player mall only)', 'Spend Meat only for a plan that covers the shortfall.');
+	field('perpile', 'Meat/pile', 'Total cap for all potions for one blocked pile.', 999999999);
+	field('daily', 'Meat/day', 'Cap across runs for this character until rollover.', 999999999);
+	field('fallback', 'If no number, aim for', 'Only for a confirmed refusal with no level. Zero prevents spending in this case.', 999);
+	field('skip', 'Skip blocked piles', 'Move on when resistance is still too low.');
+	saveButton = document.createElement('button');
+	saveButton.type = 'button';
+	saveButton.textContent = 'Save';
+	saveButton.addEventListener('click', function () { syncShop('save'); });
+	row.appendChild(saveButton);
+	shopLog = document.createElement('span');
+	shopLog.setAttribute('role', 'status');
+	row.appendChild(shopLog);
+	row.addEventListener('input', function () {
+		editing = true;
+		shopLog.textContent = 'Save settings before taking piles.';
+		drawStatus();
+	});
+	b.parentNode.insertBefore(row, b.nextSibling);
+	syncShop('load');
+}
+
+// The "need some protection" flavor text also appears on successful piles.
+// Only use it without a numeric requirement if pickup is missing or refused.
+function resistanceGate(doc) {
+	var text = (doc.body.textContent || '').replace(/\s+/g, ' ');
+	var title = /Pile of (hot|cold|spooky|stench|sleaze) Gems/i.exec(text);
+	if (!title || acquired(text) || /out of adventures|(?:not|don't have) enough adventures|too drunk|beaten up|already taken|not enough turns/i.test(text)) return null;
+	var kind = title[1].toLowerCase();
+	if (elem && elem.toLowerCase() !== kind) return null;
+	var m = /requires\s+(\d+)\s+(hot|cold|spooky|stench|sleaze)\s+resistance/i.exec(text);
+	if (m && m[2].toLowerCase() === kind && +m[1] > 0 && +m[1] <= 999) {
+		return { kind: kind, required: +m[1] };
+	}
+	if (!m && !/requires\s+\d/i.test(text) &&
+			text.toLowerCase().includes('need some ' + kind + ' protection to pick them up')) {
+		return { kind: kind, required: 0 };
+	}
+	return null;
+}
+
+async function blockedPile(doc, e, gate) {
+	var choice = choiceNumber(doc);
+	if (choice && choice !== '1652') return stop('unexpected choice ' + choice + ' at ' + e.xy);
+	if (!running) return;
+	var target = gate.required || (options && options.fallback);
+	var why = e.xy + ' needs ' + (gate.required || 'more') + ' ' + gate.kind + ' resistance';
+	where = why;
+	drawStatus();
+
+	// Close the point before trying to cast, buy, or open another one.
+	var left = parse(await get('crimbo26.php?action=leave'));
+	if (!running) return;
+	if (choiceNumber(left) || left.querySelector('form[action*="fight.php"], input[type="password"]')) {
+		return stop('could not leave the pile at ' + e.xy + ' safely');
+	}
+	if (options && (options.casts || options.enabled) && target > 0 && retried !== e.i) {
+		where = 'Checking ' + gate.kind + ' resistance for ' + e.xy;
+		drawStatus();
+		var data = await shopRequest('boost', Object.assign(readControls(), gate));
+		if (data.state === 'settings') throw new Error('Missing resistance result.');
+		showShop(data);
+		if (data.level > 0) document.getElementById(RES_LOG_ID).textContent =
+			gate.kind + ' resistance ' + data.level;
+		if (!running) return;
+		if (data.state === 'ready' && data.level >= target) {
+			retried = e.i;
+			queues.pile.unshift(e);
+			timer = setTimeout(step, PAUSE_MS);
+			return;
+		}
+		why += ' · ' + data.message;
+	}
+	if (retried === e.i) why += ' · still blocked after retry';
+	if (!gate.required && !target) why += ' · no level given, fallback off';
+	if (!options || !options.skip) {
+		delete tried.pile[e.i];
+		return stop(why);
+	}
+	skippedPiles.push(e.i);
+	skipped++;
+	gone++;
+	where = 'Skipped ' + why;
+	drawStatus();
+	timer = setTimeout(step, PAUSE_MS);
+}
+
 // ---------------------------------------------------------------- the loop
 
-function busy() { return !!running || pendingPoint || maximizing; }
+function busy() { return !!running || pendingPoint || maximizing || saving; }
 
 function stop(why) {
 	running = null;
@@ -535,7 +706,9 @@ function stop(why) {
 // piles, and maximizing makes skipped piles eligible again. Neither operation
 // releases a pile that was already collected.
 function start(k) {
-	if (busy()) return;
+	if (busy() || (k === 'pile' && editing)) return;
+	skipped = 0;
+	retried = null;
 	var job = JOBS[k];
 	var all = refill(job);
 	if (all === null) {
@@ -593,15 +766,13 @@ function step() {
 		if (!running) { queues[job.name].unshift(e); return; }
 		var doc = parse(html);
 		var act = action(doc, job);
+		if (job.elements && !act) {
+			var gate = resistanceGate(doc);
+			if (gate) return blockedPile(doc, e, gate);
+		}
 		if (!act) {
 			var c = choiceNumber(doc);
-			// A CHOICE WITH NO BUTTON OF OURS IN IT is two different things, and
-			// only the job can tell them apart. For a pile it is the ordinary
-			// answer to "you have no hot protection" and costs nothing, so it is
-			// passed over like any other skip. For a vein there is no such
-			// state, so it means the player is standing in a choice this file
-			// does not know, and the rest of the game waits on it.
-			if (c && !job.elements) {
+			if (c) {
 				return stop('the point of interest at ' + e.xy + ' opened choice '
 					+ c + ' instead of a ' + job.name + ' — answer it in the '
 					+ 'game before running this again');
@@ -629,10 +800,15 @@ function step() {
 			var rdoc = parse(res);
 			var text = (rdoc.body ? rdoc.body.textContent : res) || '';
 
+			var repeated = action(rdoc, job);
+			if (job.elements && running && !acquired(text) && (repeated || /requires\s+\d+/i.test(text))) {
+				var gate = resistanceGate(rdoc);
+				if (gate && act.choice === '1652') return blockedPile(rdoc, e, gate);
+			}
 			// STILL OFFERING THE SAME BUTTON means nothing was taken -- out of
 			// adventures, taken between the two requests, or something this has
 			// never seen. Whatever it was, going on would just do it again.
-			if (action(rdoc, job)) {
+			if (repeated) {
 				return stop('the ' + job.name + ' at ' + e.xy + ' did not give — '
 					+ firstWords(text));
 			}
@@ -695,8 +871,7 @@ function addJob(b, k) {
 			+ 'in the order the list has them. With the Filter box above in '
 			+ 'use, only the veins it leaves on screen are mined'
 		: 'How many adventures to spend taking Gem Piles, farthest from the '
-			+ 'entrance first. One you have no elemental protection for is '
-			+ 'passed over, which spends nothing';
+			+ 'entrance first. Check the resistance settings below before starting.';
 	var box = document.createElement('input');
 	box.type = 'number';
 	box.id = boxId(k);
@@ -856,6 +1031,7 @@ function build() {
 	gotEl.id = GOT_ID;
 	gotEl.className = 'c26status';
 	b.parentNode.insertBefore(gotEl, b.nextSibling);
+	addShop(b);
 
 	// The rooms arrive from a fetch that is normally still out at this point,
 	// so the element menu is filled again once they land. Cheap, and a no-op

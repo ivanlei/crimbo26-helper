@@ -38,3 +38,18 @@
 	margin: 0 0 0.6em;
 	color: #555;
 }
+
+#acc #ehlshop {
+	margin: 0.45em 0;
+	padding: 0.35em 0.65em;
+	border: 1px solid #aaa;
+}
+#acc #ehlshop label, #acc #ehlshop button {
+	display: inline-block;
+	margin: 0.15em 0.85em 0.15em 0;
+	white-space: nowrap;
+}
+#acc #ehlshop input[type="number"] { width: 7.5em; }
+#acc #ehlshop #ehlshopfallback { width: 4em; }
+#acc #ehlshop span { overflow-wrap: anywhere; }
+#acc #ehlminelog { margin-left: 0.5em; }

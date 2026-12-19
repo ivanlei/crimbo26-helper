@@ -8,8 +8,8 @@ A [KoLmafia](https://github.com/kolmafia/kolmafia) relay override for Crimbo
 - **Equip resistance gear** for one element or all five with KoLmafia's Maximizer.
 - **Mine Gem Veins or take Gem Piles** for a given number of turns.
 
-Nothing here touches Map Mode, and nothing changes the game's own page except
-by adding a row of controls and a few colours to the list.
+Map Mode is unchanged. Optional pile recovery can cast buffs, buy and use
+player mall potions within your limits, or skip a blocked pile.
 
 ## Installing
 
@@ -26,18 +26,19 @@ git update sticky-ricky-01-crimbo26-helper
 ```
 
 Reload the labyrinth page after installing or updating. For a manual
-installation, copy all six files into KoLmafia's `relay/` folder.
+installation, copy all seven files into KoLmafia's `relay/` folder.
 
 ```
 relay/crimbo26.ash
 relay/crimbo26_res.ash
+relay/crimbo26_shop.ash
 relay/crimbo26_dist.js
 relay/crimbo26_dist.css
 relay/crimbo26_mine.js
 relay/crimbo26_mine.css
 ```
 
-Both ASH files are self-contained. Nothing goes in `scripts/`.
+All three ASH files are self-contained. Nothing goes in `scripts/`.
 
 ## Equipping elemental resistance
 
@@ -50,6 +51,58 @@ The button changes equipment immediately and shows all five resistance
 levels. **Your new gear stays equipped.** Changing the menu alone leaves
 your gear alone. Click **Take** separately when you are ready to spend turns.
 If a pile was skipped for missing protection, you can retry it after maximizing.
+
+## Handling blocked piles
+
+Under **When a pile needs more resistance**, choose the actions you want and
+click **Save**. All three checkboxes start off. Settings belong to the current
+KoLmafia character and apply to subsequent pile runs. Mining veins never
+triggers this feature.
+
+1. **Cast buffs first** checks the Maximizer for Astral Shell, Elemental
+   Saucesphere and Scarysauce. The helper casts only known, useful buffs
+   with current MP and a suitable casting tool already in inventory or equipped.
+   You can check this box with buying off.
+2. **Buy & use potions (player mall only)** needs positive **Meat/pile** and
+   **Meat/day** caps. The helper compares combinations of supported potions
+   with different inactive effects. It buys only when the full remaining
+   shortfall fits both caps and available Meat. Each purchase uses
+   `buy from mall` for one item at the quoted price or less. No NPC stores,
+   Crimbo shops, coinmasters, or storage purchases. The helper uses the dose
+   immediately, then checks the actual resistance gain before buying another.
+3. **Skip blocked piles** moves on if the target is unavailable, too expensive,
+   or still blocked after one retry. For skip-only mode, check just this box.
+   With skipping off, a recognized resistance failure stops the run.
+
+The helper reads the level from the full pile page when available. For
+example, a requirement of 51 and a current level of 46 means a shortfall of
+5. **If no number, aim for** sets an absolute level for a refusal without a
+number. Leave it at zero to avoid casting or buying in that case. This is a
+fallback you choose, not a guarantee that the pile will open.
+
+The helper leaves a blocked pile before casting or shopping. After a verified
+gain that meets the target, it reopens the same pile once and checks its
+fresh pickup form. A refused pickup does not count toward the displayed
+turn budget. A failed or ambiguous purchase stops the run even with skipping
+enabled. Check inventory and the gCLI before restarting. A purchase that
+cannot be confirmed can leave its full quoted cost counted against the day.
+Already bought potions and spent MP cannot be undone. **Stop** lets a
+resistance request already underway finish, then prevents the next pickup.
+
+### KoLmafia preferences
+
+| Setting | Preference | Default |
+|---|---|---|
+| Cast buffs first | `crimbo26FreeCasts` | false |
+| Player mall purchases | `crimbo26AutoBuy` | false |
+| Skip blocked piles | `crimbo26SkipBlocked` | false |
+| Total Meat per recovery attempt | `crimbo26MeatPerPile` | 0 |
+| Total Meat across runs each day | `crimbo26MeatPerDay` | 0 |
+| Target when the requirement is missing | `crimbo26FallbackRes` | 0 |
+| Daily charge including pending reservations | `_crimbo26MallSpent` | 0 at rollover |
+
+Reload the page after changing preferences in the gCLI. Saving settings
+does not reset the daily charge.
 
 ## What the distance half does
 
@@ -98,25 +151,21 @@ which piles, off each pile's own title rather than off its row.
 the pile groups the page is actually showing rather than from a list in the
 code.
 
-**The game decides whether you have enough protection.** The pile page gives
-no numeric threshold. The helper still checks each pile for the pickup button
-and skips it without spending a turn when the button is missing.
-
 ### What keeps it from doing something stupid
 
 - **Nothing is spent on the strength of the list.** The labyrinth is shared and
   a room listed a moment ago may have been taken since, so each point is
   fetched and its own page read for a form whose button says it does the job.
   The choice number, the option number and the password hash all come off that
-  form; none is hardcoded.
+  form. Recovery checks that an open choice belongs to a Gem Pile (1652).
 - **It stops at the first thing it does not understand.** Visiting a point of
   interest puts you *in* a choice adventure, and an unanswered choice blocks the
   rest of the game — so a point that opens some other choice stops the run and
   names the choice number, rather than leaving you several choices deep.
-- It also stops on a point that still offers the same button after submitting,
-  on a reply with no gain in it, and on any HTTP error. The game's own words go
-  in the status line.
-- 900 ms between points. The two requests it makes are the two a click makes.
+- A repeated button or missing gain stops the run unless the helper
+  recognizes a blocked pile. HTTP errors stop the run.
+- There is a 900 ms pause between points. Optional recovery adds requests
+  only when needed during gathering.
 - **Stop** finishes the one in hand and does no more. A second run picks up
   where the first left off.
 
@@ -135,10 +184,9 @@ The gathering half has been checked against the game's real choice markup and
 against the page's own data, but **has not yet been watched through a long run
 in a browser**. Start it with a small number and keep an eye on it.
 
-One thing is still unconfirmed: whether the game hides the "Pick them Up"
-button when you lack an element's protection, or offers it and refuses. The
-skip path is right either way, but a refusal stops the run rather than passing
-over.
+The recovery logic has been tested with simulated pile pages, spell casts
+and purchases. Prices and availability can change between a quote and an
+order, and actual game responses can vary.
 
 ## Checks
 
@@ -146,9 +194,13 @@ over.
 python3 .github/check.py
 ```
 
-Parses every JavaScript file, checks for the page assets and the Maximizer
-relay script, and checks for unexpected external references. Needs
+Parses every JavaScript file, checks for the page assets and the resistance
+relay scripts, and checks for unexpected external references. Needs
 `node` on the path.
+
+For the optional browser regression test, install Playwright and its Chromium
+browser and run `node .github/piles.cjs` from the repository root. The test
+uses simulated relay responses and requires no game account.
 
 ## Licence
 
