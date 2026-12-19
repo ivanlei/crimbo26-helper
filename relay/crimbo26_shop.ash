@@ -230,6 +230,33 @@ void boost(shop_reply r) {
 	reply(r, r.level >= required ? "ready" : "blocked", purchases + "→ " + kind + " " + r.level);
 }
 
+// Local counters only. A choice response can show the old form even
+// though Mafia has already processed the item gain.
+record pile_snapshot {
+	string state;
+	string gem;
+	int quantity;
+	int turns;
+	int adventures;
+};
+
+void snapshot(string kind) {
+	item gem = $item[none];
+	switch (kind) {
+		case "hot": gem = $item[Hell ruby]; break;
+		case "cold": gem = $item[Hell sapphire]; break;
+		case "stench": gem = $item[Hell emerald]; break;
+		case "spooky": gem = $item[Hell hematite]; break;
+		case "sleaze": gem = $item[Hell amethyst]; break;
+	}
+	if (gem == $item[none]) {
+		reply(settings(), "error", "Cannot identify the pile's gem.");
+		return;
+	}
+	write(to_json(new pile_snapshot("snapshot", gem.to_string(), item_amount(gem),
+		turns_played(), my_adventures())));
+}
+
 void main() {
 	if (my_hash() == "" || form_field("pwd") != my_hash()) {
 		write("{}");
@@ -237,6 +264,7 @@ void main() {
 	}
 	string op = form_field("op");
 	if (op == "load") write(to_json(settings()));
+	else if (op == "snapshot") snapshot(form_field("kind"));
 	else if (op == "save") save_settings();
 	else if (op == "boost") boost(settings());
 	else reply(settings(), "error", "Unknown operation.");

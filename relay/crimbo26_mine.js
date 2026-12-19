@@ -406,14 +406,13 @@ function points(job) {
 		// is the pile's own title, rather than on the rows -- a row names the
 		// zone the pile sits in, and a zone called The Icy Cryogenics Vault is
 		// not a cold pile.
-		if (job.elements && elem) {
-			var m = PILE_ELEM.exec(k);
-			if (!m || m[1] !== elem) return;
-		}
+		var pile = job.elements && PILE_ELEM.exec(k);
+		if (job.elements && elem && (!pile || pile[1] !== elem)) return;
 		(acc.poi[k] || []).forEach(function (e) {
 			if (!e || !e.h) return;
 			if (f && !f.test(e.t + ' ' + e.xy)) return;
-			out.push(e);
+			// Keep the group even under "Any element", without editing the game's data.
+			out.push(pile ? Object.assign({}, e, { kind: pile[1].toLowerCase() }) : e);
 		});
 	});
 	return out;
@@ -531,7 +530,7 @@ async function shopRequest(op, fields) {
 		if (op === 'boost') showShop(data);
 		throw new Error(data.message);
 	}
-	if (!['ready', 'blocked', 'settings'].includes(data.state)) {
+	if (!['ready', 'blocked', 'settings', 'snapshot'].includes(data.state)) {
 		throw new Error('Invalid response. Check Mafia and reload the labyrinth.');
 	}
 	return data;
@@ -640,7 +639,61 @@ function resistanceGate(doc) {
 	return null;
 }
 
-async function blockedPile(doc, e, gate) {
+async function pileSnapshot(e) {
+	var data = await shopRequest('snapshot', { kind: e.kind });
+	if (data.state !== 'snapshot' || !data.gem ||
+			![data.quantity, data.turns, data.adventures].every(Number.isSafeInteger)) {
+		throw new Error('Cannot check pile inventory. Update the relay scripts and reload.');
+	}
+	return data;
+}
+
+function countPoint(cost) {
+	spent += cost;
+	took++;
+	gone = 0;
+	drawStatus();
+	if (running) timer = setTimeout(step, PAUSE_MS);
+}
+
+// Check before allowing another submission, skip or shop. A redirect may
+// hide the reward from the DOM, or show the pickup button alongside it.
+async function settledPile(e, before, cost, text) {
+	var after = await pileSnapshot(e);
+	var gained = after.quantity - before.quantity;
+	var used = Math.max(after.turns - before.turns, before.adventures - after.adventures);
+	if (before.gem !== after.gem || gained < 0 || used > cost) {
+		stop('unexpected inventory or turn change at ' + e.xy + ' — check the gCLI');
+		return true;
+	}
+	if (gained > 0) {
+		got[after.gem] = (got[after.gem] || 0) + gained;
+		countPoint(cost);
+		return true;
+	}
+	// Accept an explicit matching reward even if local inventory lags.
+	var reward = /You\s+acquire\s+(?:an item:\s*)?(?:([\d,]+)\s+)?Hell\s+(ruby|rubies|sapphires?|emeralds?|hematites?|amethysts?)\b(?:\s*\(([\d,]+)\))?/i.exec(text);
+	if (reward) {
+		var gem = 'hell ' + reward[2].toLowerCase().replace(/rubies$/, 'ruby').replace(/s$/, '');
+		if (gem === before.gem.toLowerCase()) {
+			var n = Number((reward[1] || reward[3] || '1').replace(/,/g, ''));
+			if (Number.isSafeInteger(n) && n > 0) {
+				got[before.gem] = (got[before.gem] || 0) + n;
+				countPoint(cost);
+				return true;
+			}
+		}
+	}
+	if (used > 0 || acquired(text)) {
+		spent += Math.max(0, used);
+		stop('unconfirmed ' + before.gem + ' pickup at ' + e.xy + ' — check the gCLI before continuing');
+		return true;
+	}
+	return false;
+}
+
+async function blockedPile(doc, e, gate, before, cost) {
+	if (gate.kind !== e.kind) return stop('unexpected pile element at ' + e.xy);
 	var choice = choiceNumber(doc);
 	if (choice && choice !== '1652') return stop('unexpected choice ' + choice + ' at ' + e.xy);
 	if (!running) return;
@@ -651,6 +704,7 @@ async function blockedPile(doc, e, gate) {
 
 	// Close the point before trying to cast, buy, or open another one.
 	var left = parse(await get('crimbo26.php?action=leave'));
+	if (await settledPile(e, before, cost, left.body.textContent || '')) return;
 	if (!running) return;
 	if (choiceNumber(left) || left.querySelector('form[action*="fight.php"], input[type="password"]')) {
 		return stop('could not leave the pile at ' + e.xy + ' safely');
@@ -728,7 +782,7 @@ function start(k) {
 	step();
 }
 
-function step() {
+async function step() {
 	var job = running;
 	if (!job) return;
 
@@ -758,17 +812,17 @@ function step() {
 	where = e.t + ' at ' + e.xy;
 	drawStatus();
 
-	get(e.h).then(function (html) {
-		// Stop pressed while this was out. Nothing has been spent yet, so the
-		// point goes back on the queue rather than staying marked as tried --
-		// `tried` is what a later run reads to know what not to ask about
-		// again, and this one was never asked.
+	try {
+		var before = job.elements ? await pileSnapshot(e) : null;
 		if (!running) { queues[job.name].unshift(e); return; }
-		var doc = parse(html);
+		var doc = parse(await get(e.h));
 		var act = action(doc, job);
+		var cost = act ? job.units(act.label) : 1;
+		if (before && await settledPile(e, before, cost, doc.body.textContent || '')) return;
+		if (!running) { queues[job.name].unshift(e); return; }
 		if (job.elements && !act) {
 			var gate = resistanceGate(doc);
-			if (gate) return blockedPile(doc, e, gate);
+			if (gate) return await blockedPile(doc, e, gate, before, cost);
 		}
 		if (!act) {
 			var c = choiceNumber(doc);
@@ -784,53 +838,32 @@ function step() {
 			return;
 		}
 
-		var cost = job.units(act.label);
 		if (spent + cost > want) {
 			return stop('the next ' + job.name + ' costs ' + cost + ' '
 				+ plural(cost, job.unit) + ' and ' + (want - spent) + ' of the '
 				+ want + ' asked for ' + (want - spent === 1 ? 'is' : 'are') + ' left');
 		}
 
-		// NO `running` CHECK AFTER THIS POINT UNTIL THE COUNTING IS DONE. The
-		// request has gone; the step happened whether or not Stop was pressed
-		// while it was out, and dropping the gems and the count because the
-		// answer came back a moment late would make the totals a lie about the
-		// day. Stop is honoured by not scheduling the next one.
-		return submit(act).then(function (res) {
-			var rdoc = parse(res);
-			var text = (rdoc.body ? rdoc.body.textContent : res) || '';
-
-			var repeated = action(rdoc, job);
-			if (job.elements && running && !acquired(text) && (repeated || /requires\s+\d+/i.test(text))) {
-				var gate = resistanceGate(rdoc);
-				if (gate && act.choice === '1652') return blockedPile(rdoc, e, gate);
-			}
-			// STILL OFFERING THE SAME BUTTON means nothing was taken -- out of
-			// adventures, taken between the two requests, or something this has
-			// never seen. Whatever it was, going on would just do it again.
-			if (repeated) {
-				return stop('the ' + job.name + ' at ' + e.xy + ' did not give — '
-					+ firstWords(text));
-			}
-			if (!acquired(text)) {
-				return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — '
-					+ firstWords(text));
-			}
-			collect(text);
-
-			spent += cost;
-			took++;
-			gone = 0;
-			drawStatus();
-			if (!running) return;
-			timer = setTimeout(step, PAUSE_MS);
-		});
-	}).catch(function (err) {
+		// Finish accounting for an already submitted choice even after Stop.
+		var rdoc = parse(await submit(act));
+		var text = rdoc.body.textContent || '';
+		if (before && await settledPile(e, before, cost, text)) return;
+		var repeated = action(rdoc, job);
+		if (job.elements && running && act.choice === '1652' && (repeated || /requires\s+\d+/i.test(text))) {
+			var refusal = resistanceGate(rdoc);
+			if (refusal) return await blockedPile(rdoc, e, refusal, before, cost);
+		}
+		if (repeated || !acquired(text)) {
+			return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — ' + firstWords(text));
+		}
+		collect(text);
+		countPoint(cost);
+	} catch (err) {
 		stop('stopped on an error: ' + (err && err.message ? err.message : err));
-	}).finally(function () {
+	} finally {
 		pendingPoint = false;
 		if (!running) drawStatus();
-	});
+	}
 }
 
 // Enough of KoL's own words to say why it refused, and no more: the status line

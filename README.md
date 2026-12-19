@@ -82,12 +82,20 @@ fallback you choose, not a guarantee that the pile will open.
 
 The helper leaves a blocked pile before casting or shopping. After a verified
 gain that meets the target, it reopens the same pile once and checks its
-fresh pickup form. A refused pickup does not count toward the displayed
-turn budget. A failed or ambiguous purchase stops the run even with skipping
+fresh pickup form. A failed or ambiguous purchase stops the run even with skipping
 enabled. Check inventory and the gCLI before restarting. A purchase that
 cannot be confirmed can leave its full quoted cost counted against the day.
 Already bought potions and spent MP cannot be undone. **Stop** lets a
 resistance request already underway finish, then prevents the next pickup.
+
+### How pickups are counted
+
+The relay checks KoLmafia's local inventory for the gem matching the pile,
+including when you choose **Any element**. If the pickup form reappears
+after a successful pickup, the helper counts the gain once and continues.
+A matching reward message can also confirm the result. If a turn was spent
+without a confirmed gem gain, the helper counts the turn and stops before
+it can buy anything or retry. Check the gCLI before starting again.
 
 ### KoLmafia preferences
 
@@ -162,8 +170,8 @@ code.
   interest puts you *in* a choice adventure, and an unanswered choice blocks the
   rest of the game — so a point that opens some other choice stops the run and
   names the choice number, rather than leaving you several choices deep.
-- A repeated button or missing gain stops the run unless the helper
-  recognizes a blocked pile. HTTP errors stop the run.
+- An unexplained missing gain or HTTP error stops the run. The helper
+  checks for a successful pickup before acting on a resistance warning.
 - There is a 900 ms pause between points. Optional recovery adds requests
   only when needed during gathering.
 - **Stop** finishes the one in hand and does no more. A second run picks up
