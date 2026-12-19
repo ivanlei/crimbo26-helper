@@ -291,11 +291,8 @@ function submit(act) {
 	});
 }
 
-// DID THE STEP DO ANYTHING? Two words, and deliberately not the itemised read
-// below. Whether the run goes on is far too important to hang on a regular
-// expression over an item name -- a gem named some way those patterns do not
-// cover would otherwise stop a working run dead and report that it gave
-// nothing, which would be a lie about the game and a bug in this file.
+// Generic acquisition text can indicate a side drop. Only an inventory
+// increase or a matching Hell gem receipt confirms a gathering reward.
 function acquired(text) { return /You acquire/i.test(text); }
 
 function collect(text, expected) {
@@ -473,6 +470,15 @@ function displayYield() {
 	put('ehlsync', statsError ? 'Daily totals unavailable. Reload to reconnect.' : '');
 }
 
+async function statsRequest(fields) {
+	var response = await fetch('/crimbo26_stats.ash', {
+		method: 'POST', credentials: 'same-origin', redirect: 'error',
+		body: new URLSearchParams(fields)
+	});
+	if (!response.ok) throw new Error('Gem counters unavailable');
+	return response.json();
+}
+
 async function syncYield(op, cost) {
 	var counts = gemCounts(), fields = { op: op, pwd: window.ehlResPwd };
 	if (op === 'add') {
@@ -483,12 +489,7 @@ async function syncYield(op, cost) {
 		GEMS.forEach(function (key) { fields[key] = counts[key] - (savedWave[key] || 0); });
 	}
 	try {
-		var response = await fetch('/crimbo26_stats.ash', {
-			method: 'POST', credentials: 'same-origin', redirect: 'error',
-			body: new URLSearchParams(fields)
-		});
-		if (!response.ok) throw new Error('Daily totals unavailable');
-		var data = await response.json();
+		var data = await statsRequest(fields);
 		if (!GEMS.concat(['adv', 'day']).every(function (k) {
 			return Number.isSafeInteger(data[k]) && data[k] >= 0;
 		})) throw new Error('Invalid daily totals');
@@ -809,6 +810,52 @@ async function countPoint(cost) {
 	if (running) timer = setTimeout(step, PAUSE_MS);
 }
 
+// A vein can give any gem regardless of the pile element selector.
+// These reads are local to Mafia and never invoke the shopping endpoint.
+async function veinSnapshot() {
+	var data = await statsRequest({ op: 'inventory', pwd: window.ehlResPwd });
+	if (!GEMS.concat(['turns', 'adventures']).every(function (key) {
+		return Number.isSafeInteger(data[key]) && data[key] >= 0;
+	})) throw new Error('Cannot check vein inventory. Update the relay scripts and reload.');
+	return data;
+}
+
+async function settledVein(e, before, cost, text, submitted) {
+	var after = await veinSnapshot(), used;
+	for (var pass = 0; pass < 2; pass++) {
+		used = Math.max(after.turns - before.turns, before.adventures - after.adventures, 0);
+		if (used > cost || GEMS.some(function (k) { return after[k] < before[k]; })) {
+			stop('unexpected inventory or turn change at ' + e.xy + ' — check the gCLI');
+			return true;
+		}
+		var gained = false;
+		GEMS.forEach(function (k) {
+			var n = after[k] - before[k];
+			if (n <= 0) return;
+			var name = 'Hell ' + k;
+			got[name] = (got[name] || 0) + n;
+			gained = true;
+		});
+		// Never add the same reward from both inventory and page text.
+		if (gained || collect(text)) {
+			await countPoint(used || cost);
+			return true;
+		}
+		if (!submitted && !used) return false;
+		if (!pass) {
+			// Give a delayed receipt one local recheck. Never resubmit the choice.
+			await new Promise(function (resolve) { setTimeout(resolve, 200); });
+			after = await veinSnapshot();
+		}
+	}
+	if (used) {
+		spent += used;
+		await syncYield('add', used);
+	}
+	stop('unconfirmed vein reward at ' + e.xy + ' — check the gCLI before continuing');
+	return true;
+}
+
 // Check before allowing another submission, skip or shop. A redirect may
 // hide the reward from the DOM, or show the pickup button alongside it.
 async function settledPile(e, before, cost, text) {
@@ -973,12 +1020,14 @@ async function step() {
 	drawStatus();
 
 	try {
-		var before = job.elements ? await pileSnapshot(e) : null;
+		var before = job.elements ? await pileSnapshot(e) : await veinSnapshot();
 		if (!running) { queues[job.name].unshift(e); return; }
 		var doc = parse(await get(e.h));
 		var act = action(doc, job);
 		var cost = act ? job.units(act.label) : 1;
-		if (before && await settledPile(e, before, cost, doc.body.textContent || '')) return;
+		var opened = doc.body.textContent || '';
+		if (job.elements ? await settledPile(e, before, cost, opened)
+				: await settledVein(e, before, cost, opened, false)) return;
 		if (!running) { queues[job.name].unshift(e); return; }
 		if (job.elements && !act) {
 			var gate = resistanceGate(doc);
@@ -1007,17 +1056,14 @@ async function step() {
 		// Finish accounting for an already submitted choice even after Stop.
 		var rdoc = parse(await submit(act));
 		var text = rdoc.body.textContent || '';
-		if (before && await settledPile(e, before, cost, text)) return;
+		if (!job.elements) return await settledVein(e, before, cost, text, true);
+		if (await settledPile(e, before, cost, text)) return;
 		var repeated = action(rdoc, job);
-		if (job.elements && running && act.choice === '1652' && (repeated || /requires\s+\d+/i.test(text))) {
+		if (running && act.choice === '1652' && (repeated || /requires\s+\d+/i.test(text))) {
 			var refusal = resistanceGate(rdoc);
 			if (refusal) return await blockedPile(rdoc, e, refusal, before, cost);
 		}
-		if (repeated || !acquired(text)) {
-			return stop('the ' + job.name + ' at ' + e.xy + ' gave nothing — ' + firstWords(text));
-		}
-		collect(text);
-		await countPoint(cost);
+		return stop('the pile at ' + e.xy + ' gave nothing — ' + firstWords(text));
 	} catch (err) {
 		stop('stopped on an error: ' + (err && err.message ? err.message : err));
 	} finally {
