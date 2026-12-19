@@ -123,9 +123,18 @@ boolean ready_tool(skill spell) {
 	return false;
 }
 
+// Scarysauce can appear as both Scarysauce and Scariersauce. Casting the
+// same skill again can add turns without raising resistance.
+boolean buff_active(skill spell) {
+	foreach i, buff in to_effects(spell) {
+		if (have_effect(buff) > 0) return true;
+	}
+	return false;
+}
+
 boolean eligible(skill spell, effect buff, string mod_name) {
 	if (!($skills[Elemental Saucesphere, Astral Shell, Scarysauce] contains spell)) return false;
-	return have_skill(spell) && have_effect(buff) == 0 && numeric_modifier(buff, mod_name) > 0
+	return have_skill(spell) && !buff_active(spell) && numeric_modifier(buff, mod_name) > 0
 		&& mp_cost(spell) <= my_mp() && hp_cost(spell) == 0 && meat_cost(spell) == 0
 		&& ready_tool(spell);
 }
@@ -159,20 +168,45 @@ void boost(shop_reply r) {
 	}
 	string casts = "";
 	if (r.casts) {
+		boolean [skill] attempted;
 		// Only inspect spell suggestions. Never execute a Maximizer command string.
 		foreach i, suggestion in maximize(mod_name, 0, 0, 0, "cast") {
-			skill spell = suggestion.skill;
-			if (suggestion.score <= 0 || !eligible(spell, suggestion.effect, mod_name)) continue;
-			if (busy_in_game() || !use_skill(1, spell) || numeric_modifier(mod_name).to_int() <= r.level) {
-				reply(r, "error", "Could not verify " + spell + ". Check the gCLI.");
-				return;
-			}
-			casts += spell + " ";
+			// The Maximizer can refresh status before returning its list.
 			r.level = numeric_modifier(mod_name).to_int();
-			if (r.level >= required) {
-				reply(r, "ready", casts + "→ " + kind + " " + r.level);
+			if (r.level >= required) break;
+			skill spell = suggestion.skill;
+			if (suggestion.score <= 0 || attempted[spell] || !eligible(spell, suggestion.effect, mod_name)) continue;
+			if (busy_in_game()) {
+				reply(r, "error", "Finish the current choice or fight first.");
 				return;
 			}
+			attempted[spell] = true;
+			int prior = r.level;
+			boolean cast_ok = use_skill(1, spell);
+			if (busy_in_game()) {
+				reply(r, "error", "Check the current choice or fight after casting " + spell + ".");
+				return;
+			}
+			r.level = numeric_modifier(mod_name).to_int();
+			if (!cast_ok || r.level <= prior) {
+				// Confirm a delayed or duration-only cast once, without recasting.
+				if (!refresh_status()) {
+					reply(r, "blocked", casts + "Could not refresh resistance after " + spell + ". No purchase made.");
+					return;
+				}
+				r.level = numeric_modifier(mod_name).to_int();
+				if (!buff_active(spell) && (!cast_ok || r.level <= prior)) {
+					reply(r, "blocked", casts + spell + " unconfirmed. No purchase made. Check the gCLI.");
+					return;
+				}
+			}
+			casts += spell + (r.level <= prior ? " active (no gain) " : " ");
+		}
+		// Use the actual level, even if a suggestion assumed the stronger effect.
+		r.level = numeric_modifier(mod_name).to_int();
+		if (r.level >= required) {
+			reply(r, "ready", casts + "→ " + kind + " " + r.level);
+			return;
 		}
 	}
 	int gap = required - r.level;
