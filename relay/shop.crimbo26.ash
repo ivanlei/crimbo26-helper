@@ -22,9 +22,27 @@
 // The other side of that coin: the two are alternatives, not layers. If you
 // already have a relay/shop.ash of your own, it will NOT run for this shop
 // while this file is installed, and whatever it does to a shop page is lost
-// here. That is a straight swap to make knowingly; the fix if you want both is
-// to do this work inside your own shop.ash instead, guarded on
-// form_field("whichshop").
+// here.
+//
+// SO THERE IS A WAY OUT, and it costs nothing to leave this file installed:
+//
+//     set crimbo26StoreCounts = false
+//
+// turns the counts off, and what that really does is make this script write
+// nothing and fetch nothing. getClientHTML answers `written != 0`, so a script
+// that produced no bytes reads as no script at all, and the `||` chain that
+// found this file carries on to relay/shop.ash -- which then runs exactly as it
+// would if this file had never been dropped in. Anyone who wants both can copy
+// the thirty lines below into their own shop.ash, guarded on
+// form_field("whichshop"), and leave this one switched off.
+//
+// That is better than deleting the file, and much better than keeping a second
+// copy of it somewhere else. KoLmafia installs a git project by copying its
+// files into relay/, so two installed projects shipping this same path would
+// take turns overwriting each other: `git update` copies whatever its own diff
+// touched, with no conflict check at all, and `git sync` reports the clash and
+// then skips one project's ENTIRE sync depending on gitConflictPriority. One
+// owner for the filename and a switch inside it has neither problem.
 //
 // NO JAVASCRIPT AND NO STYLESHEET, unlike crimbo26.ash next door. The labyrinth
 // page writes its own list from data it fetches separately, so an override is
@@ -88,6 +106,18 @@ boolean c26IsNumber(string text) {
 // ---------------------------------------------------------------- the page
 
 void main() {
+	// THE WAY OUT, and it has to come before visit_url() rather than after.
+	// Writing nothing is only half of what makes this script invisible; the
+	// other half is not having fetched anything, since getClientHTML falls back
+	// on the relay request's own responseText when the script wrote none. Fetch
+	// first and return, and the page would be served from here after all --
+	// undecorated, and with relay/shop.ash still skipped.
+	//
+	// The property is unset on everybody's machine until they set it, so the
+	// test is for the one value that turns it off rather than for the one that
+	// leaves it on.
+	if (get_property("crimbo26StoreCounts") == "false") return;
+
 	// No guard on the action. Every request this page makes comes back as the
 	// page again -- buying is a POST to shop.php that answers with the shelf
 	// you just bought from -- so the counts are wanted on all of them, and

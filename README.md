@@ -169,6 +169,7 @@ it can buy anything or retry. Check the gCLI before starting again.
 | Total Meat across runs each day | `crimbo26MeatPerDay` | 0 |
 | Target when the requirement is missing | `crimbo26FallbackRes` | 0 |
 | Daily charge including pending reservations | `_crimbo26MallSpent` | 0 at rollover |
+| Count what you own in A Demonic Store | `crimbo26StoreCounts` | on unless set to `false` |
 
 Reload the page after changing preferences in the gCLI. Saving settings
 does not reset the daily charge.
@@ -287,15 +288,31 @@ The count is written into the page as it goes past, so it is there the moment
 the page draws, and it is right again after you buy: the row you just bought
 says `(1)` where a moment ago it said nothing.
 
-**One thing to know before installing it.** KoLmafia looks for a shop override
-in two steps — `relay/shop.<whichshop>.ash` first, then plain `relay/shop.ash`.
-Naming the file for one shop is what keeps every other shop in the game
-(the general store, the armoury, the hermit) out of an ASH interpreter's way.
-But the two are alternatives, not layers: **if you already have a
-`relay/shop.ash` of your own, it will not run for this shop** while this file
-is installed, and whatever it does to a shop page is missing here. If you want
-both, do this work inside your own `shop.ash` instead, guarded on
-`form_field("whichshop")`.
+**If you have a `relay/shop.ash` of your own.** KoLmafia looks for a shop
+override in two steps — `relay/shop.<whichshop>.ash` first, then plain
+`relay/shop.ash`. Naming the file for one shop is what keeps every other shop
+in the game (the general store, the armoury, the hermit) out of an ASH
+interpreter's way. But the two are alternatives, not layers: while this file is
+installed, **your own `shop.ash` does not run for this shop**, and whatever it
+does to a shop page is missing here.
+
+There is a switch for that, and you can leave the file installed:
+
+```text
+set crimbo26StoreCounts = false
+```
+
+That makes this script write nothing and fetch nothing, which KoLmafia reads as
+no script at all (`getClientHTML` answers `written != 0`), so the search
+carries on to `relay/shop.ash` exactly as if this file were not there. Copy the
+thirty lines of counting into your own `shop.ash`, guarded on
+`form_field("whichshop")`, and you have both.
+
+Use the switch rather than a second copy of the file. KoLmafia installs a git
+project by copying its files into `relay/`, so two installed projects shipping
+this same path take turns overwriting each other: `git update` copies whatever
+its own diff touched with no conflict check, and `git sync` reports the clash
+and then skips one project's *entire* sync depending on `gitConflictPriority`.
 
 ## Status
 
