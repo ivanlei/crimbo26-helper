@@ -76,6 +76,28 @@ string C26_ROW = "<tr rel=\"";
 // pattern that counted the price.
 string C26_NAME = "descitem\\(\\d+\\)'>\\s*<b>";
 
+// THE DISPLAY CASE IS READ ONCE, not once per row, and this is not merely
+// tidy. RuntimeLibrary.display_amount posts a DisplayCaseRequest on EVERY call
+// while DisplayCaseManager.collectionRetrieved is false. Normally the first
+// call sets it and the rest are free -- but on a case KoL will not serve, the
+// flag never gets set, and asking per row is then one request per row on a
+// shelf thirty rows long. get_display() reads the same list through the same
+// guard, so one call answers for every item and no per-item number changes.
+//
+// File scope rather than `static`: a static would hold the first page load's
+// answer for the rest of the session, and what is in the case changes --
+// notably, the moment you put something you just bought here into it.
+int [item] c26Cased;
+boolean c26CasedRead;
+
+int c26InCase(item it) {
+	if (!c26CasedRead) {
+		c26CasedRead = true;
+		c26Cased = get_display();
+	}
+	return c26Cased contains it ? c26Cased[it] : 0;
+}
+
 // The bracketed count, with the breakdown on hover.
 //
 // A non-breaking space rather than a plain one: the count belongs to the name
@@ -165,21 +187,14 @@ void main() {
 		item it = id.to_int().to_item();
 		if (it == $item[none]) continue;
 
-		// WHAT GETS COUNTED, and why it is these two and nothing else.
-		// item_amount is your inventory and display_amount is your display
-		// case: between them they cover a thing you are carrying and a thing
-		// you have put away to keep. The closet, Hagnk's and whatever is
-		// equipped on a familiar are deliberately out of the sum -- each would
-		// need its own word in the tooltip to be honest, and this is a shop
-		// page, not an inventory report.
-		//
-		// display_amount asks KoLmafia for the display case's contents the
-		// first time it is called and remembers them for the rest of the
-		// session, and answers zero with no display case at all. So the cost is
-		// one request, once, on the first load of this page in a session -- and
-		// none at all on an account with no case to read.
+		// WHAT GETS COUNTED, and why it is these two and nothing else. Your
+		// inventory and your display case: between them they cover a thing you
+		// are carrying and a thing you have put away to keep. The closet,
+		// Hagnk's and whatever is equipped on a familiar are deliberately out
+		// of the sum -- each would need its own word in the tooltip to be
+		// honest, and this is a shop page, not an inventory report.
 		int inv = item_amount(it);
-		int disp = display_amount(it);
+		int disp = c26InCase(it);
 		if (inv + disp <= 0) continue;
 
 		out.append(whole.substring(copied, close + 4));
