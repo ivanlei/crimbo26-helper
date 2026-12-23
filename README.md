@@ -1,7 +1,11 @@
-# Endless Hell Labyrinth helper
+# Crimbo 2026 helper
 
-A [KoLmafia](https://github.com/kolmafia/kolmafia) relay override for Crimbo
-2026's Endless Hell Labyrinth (`crimbo26.php`). In **Accessible Mode** you can
+[KoLmafia](https://github.com/kolmafia/kolmafia) relay overrides for Crimbo
+2026: one for the Endless Hell Labyrinth (`crimbo26.php`), and one for the
+Market Demon's shop, A Demonic Store, which marks every row with how many of
+that item you already own.
+
+In the labyrinth's **Accessible Mode** you can
 
 - **Sort rooms by distance**, group them into sheets and filter for zones
   whose name matches your own.
@@ -29,7 +33,7 @@ git update ivanlei-crimbo26-helper
 ```
 
 Reload the labyrinth page after installing or updating. For a manual
-installation, copy all eight files into KoLmafia's `relay/` folder.
+installation, copy all nine files into KoLmafia's `relay/` folder.
 
 ```
 relay/crimbo26.ash
@@ -40,9 +44,15 @@ relay/crimbo26_dist.js
 relay/crimbo26_dist.css
 relay/crimbo26_mine.js
 relay/crimbo26_mine.css
+relay/shop.crimbo26.ash
 ```
 
-All four ASH files are self-contained. Nothing goes in `scripts/`.
+All five ASH files are self-contained. Nothing goes in `scripts/`.
+
+`shop.crimbo26.ash` is the only one that is not part of the labyrinth page; it
+is the store, and it can be left out or deleted on its own. See
+[A Demonic Store](#a-demonic-store) below, which has one thing worth knowing
+before you install it.
 
 ## Reading gem totals
 
@@ -255,7 +265,43 @@ relay override is handed holds three empty containers and not one row; and a
 closed heading draws no rows at all, so anything reading the DOM would see
 nothing until you opened the group first.
 
+## A Demonic Store
+
+The Market Demon sells thirty things for six kinds of Hell gem, and half of
+them are the sort you buy once — a tattoo, a Grimoire, one of the six sinners.
+The page never says whether you have one already. `shop.crimbo26.ash` writes
+the number in brackets after the name, so a row reads like this:
+
+```
+smoldering fireball (3)   1 Hell ruby
+Grimoire of Lust (1)      1,000 Hell ruby
+flame-broiled sinner      10,000 Hell ruby
+```
+
+The number is your **inventory plus your display case**, since a thing bought
+to keep does not stay in your inventory. Hovering it says which is which. A
+row with nothing after the name is a row you own none of — the closet, Hagnk's
+and anything equipped on a familiar are not in the count.
+
+The count is written into the page as it goes past, so it is there the moment
+the page draws, and it is right again after you buy: the row you just bought
+says `(1)` where a moment ago it said nothing.
+
+**One thing to know before installing it.** KoLmafia looks for a shop override
+in two steps — `relay/shop.<whichshop>.ash` first, then plain `relay/shop.ash`.
+Naming the file for one shop is what keeps every other shop in the game
+(the general store, the armoury, the hermit) out of an ASH interpreter's way.
+But the two are alternatives, not layers: **if you already have a
+`relay/shop.ash` of your own, it will not run for this shop** while this file
+is installed, and whatever it does to a shop page is missing here. If you want
+both, do this work inside your own `shop.ash` instead, guarded on
+`form_field("whichshop")`.
+
 ## Status
+
+The store half has been run against the live page: thirty rows, every row's
+item id matched to the name printed beside it, and the counts drawn from
+inventory and the display case.
 
 The gathering half has been checked against the game's real choice markup and
 against the page's own data, but **has not yet been watched through a long run
