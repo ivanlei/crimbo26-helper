@@ -22,9 +22,27 @@
 // The other side of that coin: the two are alternatives, not layers. If you
 // already have a relay/shop.ash of your own, it will NOT run for this shop
 // while this file is installed, and whatever it does to a shop page is lost
-// here. That is a straight swap to make knowingly; the fix if you want both is
-// to do this work inside your own shop.ash instead, guarded on
-// form_field("whichshop").
+// here.
+//
+// SO THERE IS A WAY OUT, and it costs nothing to leave this file installed:
+//
+//     set crimbo26StoreCounts = false
+//
+// turns the counts off, and what that really does is make this script write
+// nothing and fetch nothing. getClientHTML answers `written != 0`, so a script
+// that produced no bytes reads as no script at all, and the `||` chain that
+// found this file carries on to relay/shop.ash -- which then runs exactly as it
+// would if this file had never been dropped in. Anyone who wants both can copy
+// the thirty lines below into their own shop.ash, guarded on
+// form_field("whichshop"), and leave this one switched off.
+//
+// That is better than deleting the file, and much better than keeping a second
+// copy of it somewhere else. KoLmafia installs a git project by copying its
+// files into relay/, so two installed projects shipping this same path would
+// take turns overwriting each other: `git update` copies whatever its own diff
+// touched, with no conflict check at all, and `git sync` reports the clash and
+// then skips one project's ENTIRE sync depending on gitConflictPriority. One
+// owner for the filename and a switch inside it has neither problem.
 //
 // NO JAVASCRIPT AND NO STYLESHEET, unlike crimbo26.ash next door. The labyrinth
 // page writes its own list from data it fetches separately, so an override is
@@ -58,6 +76,28 @@ string C26_ROW = "<tr rel=\"";
 // pattern that counted the price.
 string C26_NAME = "descitem\\(\\d+\\)'>\\s*<b>";
 
+// THE DISPLAY CASE IS READ ONCE, not once per row, and this is not merely
+// tidy. RuntimeLibrary.display_amount posts a DisplayCaseRequest on EVERY call
+// while DisplayCaseManager.collectionRetrieved is false. Normally the first
+// call sets it and the rest are free -- but on a case KoL will not serve, the
+// flag never gets set, and asking per row is then one request per row on a
+// shelf thirty rows long. get_display() reads the same list through the same
+// guard, so one call answers for every item and no per-item number changes.
+//
+// File scope rather than `static`: a static would hold the first page load's
+// answer for the rest of the session, and what is in the case changes --
+// notably, the moment you put something you just bought here into it.
+int [item] c26Cased;
+boolean c26CasedRead;
+
+int c26InCase(item it) {
+	if (!c26CasedRead) {
+		c26CasedRead = true;
+		c26Cased = get_display();
+	}
+	return c26Cased contains it ? c26Cased[it] : 0;
+}
+
 // The bracketed count, with the breakdown on hover.
 //
 // A non-breaking space rather than a plain one: the count belongs to the name
@@ -88,6 +128,18 @@ boolean c26IsNumber(string text) {
 // ---------------------------------------------------------------- the page
 
 void main() {
+	// THE WAY OUT, and it has to come before visit_url() rather than after.
+	// Writing nothing is only half of what makes this script invisible; the
+	// other half is not having fetched anything, since getClientHTML falls back
+	// on the relay request's own responseText when the script wrote none. Fetch
+	// first and return, and the page would be served from here after all --
+	// undecorated, and with relay/shop.ash still skipped.
+	//
+	// The property is unset on everybody's machine until they set it, so the
+	// test is for the one value that turns it off rather than for the one that
+	// leaves it on.
+	if (get_property("crimbo26StoreCounts") == "false") return;
+
 	// No guard on the action. Every request this page makes comes back as the
 	// page again -- buying is a POST to shop.php that answers with the shelf
 	// you just bought from -- so the counts are wanted on all of them, and
@@ -135,21 +187,14 @@ void main() {
 		item it = id.to_int().to_item();
 		if (it == $item[none]) continue;
 
-		// WHAT GETS COUNTED, and why it is these two and nothing else.
-		// item_amount is your inventory and display_amount is your display
-		// case: between them they cover a thing you are carrying and a thing
-		// you have put away to keep. The closet, Hagnk's and whatever is
-		// equipped on a familiar are deliberately out of the sum -- each would
-		// need its own word in the tooltip to be honest, and this is a shop
-		// page, not an inventory report.
-		//
-		// display_amount asks KoLmafia for the display case's contents the
-		// first time it is called and remembers them for the rest of the
-		// session, and answers zero with no display case at all. So the cost is
-		// one request, once, on the first load of this page in a session -- and
-		// none at all on an account with no case to read.
+		// WHAT GETS COUNTED, and why it is these two and nothing else. Your
+		// inventory and your display case: between them they cover a thing you
+		// are carrying and a thing you have put away to keep. The closet,
+		// Hagnk's and whatever is equipped on a familiar are deliberately out
+		// of the sum -- each would need its own word in the tooltip to be
+		// honest, and this is a shop page, not an inventory report.
 		int inv = item_amount(it);
-		int disp = display_amount(it);
+		int disp = c26InCase(it);
 		if (inv + disp <= 0) continue;
 
 		out.append(whole.substring(copied, close + 4));
